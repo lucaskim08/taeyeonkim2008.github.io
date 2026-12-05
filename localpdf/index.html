@@ -1,0 +1,1817 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!--
+    Privacy guard: this policy lets the page load its open-source libraries and nothing else.
+    connect-src is limited to PDF.js's own font/character-map files, so the browser itself
+    blocks any attempt to send data to another server.
+  -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.tailwindcss.com https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/ https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/ https://cdn.jsdelivr.net/npm/jszip@3.10.1/; worker-src blob:; connect-src https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/; style-src 'unsafe-inline'; img-src blob: data:; font-src data: https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/; base-uri 'none'; form-action 'none'; object-src 'none'" />
+  <title>LocalPDF — Private PDF tools in your browser</title>
+  <meta name="description" content="Convert images to PDF, merge and split PDFs, and export pages as PNG or text. Everything runs in your browser — files are never uploaded." />
+  <meta name="theme-color" content="#ffffff" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a0a0a'/%3E%3Cpath d='M18 7h-6.5A2.5 2.5 0 0 0 9 9.5v13a2.5 2.5 0 0 0 2.5 2.5h9a2.5 2.5 0 0 0 2.5-2.5V12z' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3Cpath d='M18 7v5h5' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E" />
+
+  <script src="https://cdn.tailwindcss.com/3.4.16"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', 'Apple SD Gothic Neo', 'Noto Sans KR', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    [hidden] { display: none !important; }
+    fieldset { min-width: 0; }
+    @keyframes toast-in { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+    .toast { animation: toast-in .2s ease-out; }
+    .toast-out { opacity: 0; transform: translateY(8px); transition: opacity .18s ease, transform .18s ease; }
+    .is-dragged { opacity: .35; }
+    .is-drop-target { outline: 2px solid #0a0a0a; outline-offset: 3px; border-radius: .875rem; }
+    .tile-canvas, .tile-img { display: block; max-width: 100%; max-height: 100%; box-shadow: 0 0 0 1px rgb(0 0 0 / .1), 0 1px 3px rgb(0 0 0 / .08); background: #fff; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+    }
+  </style>
+  <style type="text/tailwindcss">
+    @layer components {
+      .btn-primary { @apply inline-flex items-center justify-center gap-2 rounded-lg bg-neutral-950 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-950 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-neutral-200 disabled:text-neutral-500 disabled:shadow-none; }
+      .btn-secondary { @apply inline-flex items-center justify-center gap-2 rounded-lg border border-neutral-950 bg-white px-4 py-2.5 text-sm font-semibold text-neutral-950 transition hover:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-950 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:border-neutral-300 disabled:text-neutral-400; }
+      .btn-ghost { @apply inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-950 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent; }
+      .icon-btn { @apply grid h-8 w-8 shrink-0 place-items-center rounded-md text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-950 disabled:pointer-events-none disabled:opacity-30; }
+      .chip { @apply rounded-full border border-neutral-300 bg-white px-3 py-1 text-xs font-semibold text-neutral-700 transition hover:border-neutral-950 hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-950; }
+      .input { @apply block w-full rounded-lg border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-950 focus:outline-none focus:ring-2 focus:ring-neutral-950/15; }
+      .input[aria-invalid="true"] { @apply border-red-600 focus:border-red-600 focus:ring-red-600/15; }
+      .opt-label { @apply mb-2 block text-xs font-semibold uppercase tracking-wider text-neutral-600; }
+      .panel { @apply rounded-2xl border border-neutral-200 bg-white p-5 focus:outline-none sm:p-8; }
+      .tab { @apply flex flex-col items-center justify-center gap-1 rounded-lg px-2 py-2.5 text-center text-xs font-semibold leading-tight text-neutral-600 transition hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-950 sm:flex-row sm:gap-2 sm:text-sm; }
+      .tab[aria-selected="true"] { @apply bg-white text-neutral-950 shadow-sm ring-1 ring-neutral-300; }
+      .seg { @apply grid auto-cols-auto grid-flow-col gap-1 rounded-lg border border-neutral-300 bg-white p-1; }
+      .seg > label { @apply relative block min-w-0; }
+      .seg > label > input { @apply sr-only; }
+      .seg > label > span { @apply flex h-full cursor-pointer select-none items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-center text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 hover:text-neutral-950; }
+      .seg > label > input:checked + span { @apply bg-neutral-950 text-white hover:bg-neutral-950 hover:text-white; }
+      .seg > label > input:focus-visible + span { @apply ring-2 ring-neutral-950 ring-offset-2; }
+      .seg > label > input:disabled + span { @apply cursor-not-allowed opacity-40 hover:bg-transparent hover:text-neutral-700; }
+      .dropzone { @apply relative cursor-pointer rounded-2xl border-2 border-dashed border-neutral-300 bg-white px-6 py-12 text-center transition hover:border-neutral-950 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-950 focus-visible:ring-offset-2; }
+      .dropzone .dz-compact { @apply hidden items-center gap-2 text-sm font-semibold; }
+      .dropzone[data-compact] { @apply px-4 py-3 text-left; }
+      .dropzone[data-compact] .dz-full { @apply hidden; }
+      .dropzone[data-compact] .dz-compact { @apply flex; }
+      .dz-icon { @apply mx-auto grid h-12 w-12 place-items-center rounded-full bg-neutral-950 text-white; }
+      .pdf-badge { @apply grid h-11 w-9 shrink-0 place-items-center rounded-md border border-neutral-300 bg-white text-[10px] font-bold tracking-wider text-red-700; }
+      .num-badge { @apply rounded-md bg-neutral-950 px-1.5 py-0.5 text-xs font-semibold tabular-nums text-white; }
+      .page-tile { @apply flex flex-col items-center gap-1.5 rounded-lg p-1.5 transition hover:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-950; }
+      .tile-frame { @apply relative flex aspect-[3/4] w-full items-center justify-center overflow-hidden rounded-md border border-neutral-200 bg-neutral-50 p-1.5; }
+      .tile-ph { @apply text-lg font-semibold text-neutral-300; }
+      .tile-check { @apply absolute right-1.5 top-1.5 hidden h-5 w-5 place-items-center rounded-full bg-neutral-950 text-white; }
+      .tile-num { @apply text-xs font-medium tabular-nums text-neutral-600; }
+      .page-tile[aria-pressed="true"] .tile-frame { @apply border-neutral-950 bg-neutral-100 ring-2 ring-neutral-950; }
+      .page-tile[aria-pressed="true"] .tile-check { @apply grid; }
+      .page-tile[aria-pressed="true"] .tile-num { @apply font-bold text-neutral-950; }
+    }
+  </style>
+
+  <script defer src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js" integrity="sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG" crossorigin="anonymous"></script>
+</head>
+
+<body class="min-h-screen bg-white font-sans text-neutral-950 antialiased">
+  <a href="#tools" class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-neutral-950 focus:px-4 focus:py-2 focus:text-white">Skip to tools</a>
+
+  <!-- ============ Header ============ -->
+  <header class="border-b border-neutral-200">
+    <div class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
+      <a href="#images" class="flex items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-950" aria-label="LocalPDF">
+        <span class="grid h-9 w-9 place-items-center rounded-lg bg-neutral-950 text-white">
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7.5A2.5 2.5 0 0 0 5 5.5v13A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V8z"/><path d="M14 3v5h5"/><rect x="9" y="13" width="6" height="4.5" rx="1"/><path d="M10.5 13v-1.2a1.5 1.5 0 0 1 3 0V13"/></svg>
+        </span>
+        <span class="text-lg font-bold tracking-tight">LocalPDF</span>
+      </a>
+      <p class="inline-flex w-full items-center justify-center gap-2 rounded-full border border-emerald-700/30 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-900 sm:w-auto">
+        <i data-icon="shield" class="h-4 w-4 shrink-0 text-emerald-700"></i>
+        100% Private — Files never leave your browser.
+      </p>
+    </div>
+  </header>
+
+  <main id="tools" class="mx-auto max-w-5xl px-4 pb-16 pt-8 sm:px-6 sm:pt-12">
+    <!-- ============ Intro ============ -->
+    <div class="max-w-2xl">
+      <h1 class="text-3xl font-bold tracking-tight sm:text-4xl">PDF tools that never upload your files.</h1>
+      <p class="mt-3 text-base leading-relaxed text-neutral-600">Turn images into PDFs, merge and split documents, and export pages as images or text. Everything happens right here in this browser tab, on your device.</p>
+    </div>
+
+    <!-- ============ Tabs ============ -->
+    <div role="tablist" aria-label="Tools" class="mt-8 grid grid-cols-3 gap-1 rounded-xl border border-neutral-200 bg-neutral-100 p-1">
+      <button type="button" role="tab" id="tab-images" aria-controls="panel-images" aria-selected="true" class="tab" data-tab="images">
+        <i data-icon="image" class="h-5 w-5 shrink-0"></i><span>Images to PDF</span>
+      </button>
+      <button type="button" role="tab" id="tab-merge" aria-controls="panel-merge" aria-selected="false" tabindex="-1" class="tab" data-tab="merge">
+        <i data-icon="layers" class="h-5 w-5 shrink-0"></i><span>Merge &amp; Split</span>
+      </button>
+      <button type="button" role="tab" id="tab-convert" aria-controls="panel-convert" aria-selected="false" tabindex="-1" class="tab" data-tab="convert">
+        <i data-icon="fileOut" class="h-5 w-5 shrink-0"></i><span>PDF to Images / Text</span>
+      </button>
+    </div>
+
+    <!-- ============ 1. Images to PDF ============ -->
+    <section id="panel-images" role="tabpanel" aria-labelledby="tab-images" tabindex="0" class="panel mt-4">
+      <h2 class="text-xl font-semibold tracking-tight">Images to PDF</h2>
+      <p class="mt-1 text-sm text-neutral-600">Combine JPG and PNG images into one PDF — one image per page. Drag thumbnails to change the order.</p>
+
+      <div class="dropzone mt-5" id="img-drop" role="button" tabindex="0" aria-label="Add JPG or PNG images">
+        <input type="file" id="img-input" accept="image/jpeg,image/png,.jpg,.jpeg,.png" multiple hidden />
+        <div class="dz-full">
+          <span class="dz-icon"><i data-icon="upload" class="h-6 w-6"></i></span>
+          <p class="mt-4 text-base font-semibold">Drop JPG or PNG images here</p>
+          <p class="mt-1 text-sm text-neutral-600">or <span class="font-semibold text-neutral-950 underline underline-offset-4">browse your files</span> — add as many as you like</p>
+        </div>
+        <div class="dz-compact"><i data-icon="plus" class="h-4 w-4"></i><span>Add more images</span><span class="hidden font-normal text-neutral-500 sm:inline">— or drop them anywhere</span></div>
+      </div>
+
+      <div id="img-work" class="mt-6" hidden>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <p id="img-summary" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-neutral-700" aria-live="polite"></p>
+          <div class="flex gap-1">
+            <button type="button" class="btn-ghost" id="img-sort"><i data-icon="sort" class="h-4 w-4"></i>Sort by name</button>
+            <button type="button" class="btn-ghost" id="img-clear"><i data-icon="trash" class="h-4 w-4"></i>Clear all</button>
+          </div>
+        </div>
+        <ol id="img-list" class="mt-3 grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3 lg:grid-cols-4" aria-label="Pages in order"></ol>
+
+        <div class="mt-6 grid gap-5 rounded-xl border border-neutral-200 bg-neutral-50 p-4 lg:grid-cols-3">
+          <fieldset>
+            <legend class="opt-label">Page size</legend>
+            <div class="seg">
+              <label><input type="radio" name="img-size" value="a4" checked /><span>A4</span></label>
+              <label><input type="radio" name="img-size" value="letter" /><span>Letter</span></label>
+              <label><input type="radio" name="img-size" value="fit" /><span>Fit to image</span></label>
+            </div>
+          </fieldset>
+          <fieldset id="img-orient-field">
+            <legend class="opt-label">Orientation</legend>
+            <div class="seg">
+              <label><input type="radio" name="img-orient" value="auto" checked /><span>Auto</span></label>
+              <label><input type="radio" name="img-orient" value="portrait" /><span>Portrait</span></label>
+              <label><input type="radio" name="img-orient" value="landscape" /><span>Landscape</span></label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend class="opt-label">Margins</legend>
+            <div class="seg">
+              <label><input type="radio" name="img-margin" value="none" checked /><span>None</span></label>
+              <label><input type="radio" name="img-margin" value="small" /><span>Small</span></label>
+              <label><input type="radio" name="img-margin" value="large" /><span>Large</span></label>
+            </div>
+          </fieldset>
+        </div>
+
+        <div class="mt-6 flex flex-col gap-4 sm:flex-row sm:items-center">
+          <button type="button" class="btn-primary sm:min-w-[14rem]" id="img-build"></button>
+          <div data-progress id="img-progress" class="flex-1" hidden></div>
+        </div>
+        <div id="img-result" class="mt-4"></div>
+      </div>
+    </section>
+
+    <!-- ============ 2. Merge & Split ============ -->
+    <section id="panel-merge" role="tabpanel" aria-labelledby="tab-merge" tabindex="0" class="panel mt-4" hidden>
+      <div class="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h2 class="text-xl font-semibold tracking-tight">Merge &amp; Split PDF</h2>
+          <p class="mt-1 text-sm text-neutral-600">Combine several PDFs into one, or pull specific pages out of a PDF.</p>
+        </div>
+        <div class="seg w-full sm:w-auto" role="radiogroup" aria-label="Mode">
+          <label><input type="radio" name="ms-mode" value="merge" checked /><span><i data-icon="layers" class="h-4 w-4"></i>Merge PDFs</span></label>
+          <label><input type="radio" name="ms-mode" value="split" /><span><i data-icon="scissors" class="h-4 w-4"></i>Extract pages</span></label>
+        </div>
+      </div>
+
+      <!-- Merge -->
+      <div id="merge-view" class="mt-5">
+        <div class="dropzone" id="merge-drop" role="button" tabindex="0" aria-label="Add PDF files to merge">
+          <input type="file" id="merge-input" accept="application/pdf,.pdf" multiple hidden />
+          <div class="dz-full">
+            <span class="dz-icon"><i data-icon="upload" class="h-6 w-6"></i></span>
+            <p class="mt-4 text-base font-semibold">Drop PDF files to merge</p>
+            <p class="mt-1 text-sm text-neutral-600">or <span class="font-semibold text-neutral-950 underline underline-offset-4">browse your files</span> — add two or more</p>
+          </div>
+          <div class="dz-compact"><i data-icon="plus" class="h-4 w-4"></i><span>Add more PDFs</span><span class="hidden font-normal text-neutral-500 sm:inline">— or drop them anywhere</span></div>
+        </div>
+
+        <div id="merge-work" class="mt-6" hidden>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <p id="merge-summary" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-neutral-700" aria-live="polite"></p>
+            <div class="flex gap-1">
+              <button type="button" class="btn-ghost" id="merge-sort"><i data-icon="sort" class="h-4 w-4"></i>Sort by name</button>
+              <button type="button" class="btn-ghost" id="merge-clear"><i data-icon="trash" class="h-4 w-4"></i>Clear all</button>
+            </div>
+          </div>
+          <ol id="merge-list" class="mt-3 space-y-2" aria-label="Files in merge order"></ol>
+
+          <div class="mt-6 flex flex-col gap-4 sm:flex-row sm:items-center">
+            <button type="button" class="btn-primary sm:min-w-[14rem]" id="merge-build"></button>
+            <p id="merge-hint" class="text-sm text-neutral-600"></p>
+            <div data-progress id="merge-progress" class="flex-1" hidden></div>
+          </div>
+          <div id="merge-result" class="mt-4"></div>
+        </div>
+      </div>
+
+      <!-- Split -->
+      <div id="split-view" class="mt-5" hidden>
+        <div class="dropzone" id="split-drop" role="button" tabindex="0" aria-label="Choose a PDF to extract pages from">
+          <input type="file" id="split-input" accept="application/pdf,.pdf" hidden />
+          <div class="dz-full">
+            <span class="dz-icon"><i data-icon="upload" class="h-6 w-6"></i></span>
+            <p class="mt-4 text-base font-semibold">Drop a PDF to extract pages</p>
+            <p class="mt-1 text-sm text-neutral-600">or <span class="font-semibold text-neutral-950 underline underline-offset-4">browse your files</span> — you'll pick the pages next</p>
+          </div>
+        </div>
+        <div id="split-file"></div>
+
+        <div id="split-work" class="mt-5" hidden>
+          <div class="grid gap-5 rounded-xl border border-neutral-200 bg-neutral-50 p-4 lg:grid-cols-[1fr_auto]">
+            <div>
+              <label for="split-range" class="opt-label">Pages to extract</label>
+              <input id="split-range" type="text" class="input" autocomplete="off" spellcheck="false" placeholder="e.g. 1-3, 5, 8-" aria-describedby="split-range-msg" />
+              <p id="split-range-msg" class="mt-2 flex items-center gap-1.5 text-sm text-neutral-600" aria-live="polite"></p>
+              <div class="mt-3 flex flex-wrap gap-2">
+                <button type="button" class="chip" data-quick="all">All</button>
+                <button type="button" class="chip" data-quick="odd">Odd pages</button>
+                <button type="button" class="chip" data-quick="even">Even pages</button>
+                <button type="button" class="chip" data-quick="clear">Clear</button>
+              </div>
+            </div>
+            <fieldset class="lg:w-72">
+              <legend class="opt-label">Output</legend>
+              <div class="seg">
+                <label><input type="radio" name="split-out" value="single" checked /><span>One PDF</span></label>
+                <label><input type="radio" name="split-out" value="each" /><span>PDF per range</span></label>
+              </div>
+              <p id="split-out-hint" class="mt-2 text-xs leading-relaxed text-neutral-600"></p>
+            </fieldset>
+          </div>
+
+          <p class="mt-5 text-sm text-neutral-600">Click pages to select them, or type ranges above.</p>
+          <div id="split-pages" class="mt-2 grid max-h-[30rem] grid-cols-3 gap-2 overflow-y-auto rounded-xl border border-neutral-200 p-2 sm:grid-cols-4 md:grid-cols-6" aria-label="Pages"></div>
+
+          <div class="mt-6 flex flex-col gap-4 sm:flex-row sm:items-center">
+            <button type="button" class="btn-primary sm:min-w-[14rem]" id="split-build"></button>
+            <div data-progress id="split-progress" class="flex-1" hidden></div>
+          </div>
+          <div id="split-result" class="mt-4"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 3. PDF to Images / Text ============ -->
+    <section id="panel-convert" role="tabpanel" aria-labelledby="tab-convert" tabindex="0" class="panel mt-4" hidden>
+      <h2 class="text-xl font-semibold tracking-tight">PDF to Images / Text</h2>
+      <p class="mt-1 text-sm text-neutral-600">Save pages as high-resolution PNG images, or pull all the text out into a .txt file.</p>
+
+      <div class="dropzone mt-5" id="cv-drop" role="button" tabindex="0" aria-label="Choose a PDF to convert">
+        <input type="file" id="cv-input" accept="application/pdf,.pdf" hidden />
+        <div class="dz-full">
+          <span class="dz-icon"><i data-icon="upload" class="h-6 w-6"></i></span>
+          <p class="mt-4 text-base font-semibold">Drop a PDF to convert</p>
+          <p class="mt-1 text-sm text-neutral-600">or <span class="font-semibold text-neutral-950 underline underline-offset-4">browse your files</span></p>
+        </div>
+      </div>
+      <div id="cv-file" class="mt-5"></div>
+
+      <div id="cv-work" class="mt-5" hidden>
+        <div class="grid gap-5 rounded-xl border border-neutral-200 bg-neutral-50 p-4 lg:grid-cols-3">
+          <fieldset>
+            <legend class="opt-label">Convert to</legend>
+            <div class="seg">
+              <label><input type="radio" name="cv-mode" value="png" checked /><span><i data-icon="image" class="h-4 w-4"></i>PNG images</span></label>
+              <label><input type="radio" name="cv-mode" value="text" /><span><i data-icon="text" class="h-4 w-4"></i>Text (.txt)</span></label>
+            </div>
+          </fieldset>
+          <fieldset id="cv-dpi-field">
+            <legend class="opt-label">Resolution</legend>
+            <div class="seg">
+              <label><input type="radio" name="cv-dpi" value="100" /><span>100 DPI</span></label>
+              <label><input type="radio" name="cv-dpi" value="200" checked /><span>200 DPI</span></label>
+              <label><input type="radio" name="cv-dpi" value="300" /><span>300 DPI</span></label>
+            </div>
+            <p id="cv-dpi-hint" class="mt-2 text-xs text-neutral-600"></p>
+          </fieldset>
+          <div id="cv-sep-field" hidden>
+            <span class="opt-label">Formatting</span>
+            <label class="flex cursor-pointer items-center gap-2.5 rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm font-medium">
+              <input type="checkbox" id="cv-sep" class="h-4 w-4 accent-neutral-950" checked />
+              Mark where each page starts
+            </label>
+          </div>
+          <div>
+            <label for="cv-range" class="opt-label">Pages</label>
+            <input id="cv-range" type="text" class="input" autocomplete="off" spellcheck="false" placeholder="All pages — or e.g. 1-3, 5" aria-describedby="cv-range-msg" />
+            <p id="cv-range-msg" class="mt-2 text-xs text-neutral-600" aria-live="polite"></p>
+          </div>
+        </div>
+
+        <div class="mt-6 flex flex-col gap-4 sm:flex-row sm:items-center">
+          <div class="flex gap-2">
+            <button type="button" class="btn-primary flex-1 sm:min-w-[14rem]" id="cv-build"></button>
+            <button type="button" class="btn-ghost" id="cv-cancel" hidden>Cancel</button>
+          </div>
+          <div data-progress id="cv-progress" class="flex-1" hidden></div>
+        </div>
+
+        <div id="cv-img-out" class="mt-6" hidden>
+          <div class="flex flex-wrap items-center justify-between gap-3 border-t border-neutral-200 pt-5">
+            <p id="cv-img-summary" class="text-sm text-neutral-700" aria-live="polite"></p>
+            <button type="button" class="btn-secondary" id="cv-zip"><i data-icon="download" class="h-4 w-4"></i>Download all (.zip)</button>
+          </div>
+          <ol id="cv-img-list" class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"></ol>
+        </div>
+
+        <div id="cv-text-out" class="mt-6" hidden>
+          <div class="flex flex-wrap items-center justify-between gap-3 border-t border-neutral-200 pt-5">
+            <p id="cv-text-summary" class="text-sm text-neutral-700" aria-live="polite"></p>
+            <div class="flex gap-2">
+              <button type="button" class="btn-ghost" id="cv-copy"><i data-icon="copy" class="h-4 w-4"></i>Copy</button>
+              <button type="button" class="btn-secondary" id="cv-txt"><i data-icon="download" class="h-4 w-4"></i>Download .txt</button>
+            </div>
+          </div>
+          <label for="cv-text" class="sr-only">Extracted text</label>
+          <textarea id="cv-text" readonly class="mt-4 h-96 w-full resize-y rounded-xl border border-neutral-300 bg-neutral-50 p-4 font-mono text-[13px] leading-relaxed text-neutral-900 focus:border-neutral-950 focus:outline-none"></textarea>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ Footer ============ -->
+  <footer class="border-t border-neutral-200 bg-neutral-50">
+    <div class="mx-auto grid max-w-5xl gap-6 px-4 py-10 text-sm sm:grid-cols-3 sm:px-6">
+      <div>
+        <h3 class="flex items-center gap-2 font-semibold"><i data-icon="lock" class="h-4 w-4"></i>Nothing is uploaded</h3>
+        <p class="mt-2 leading-relaxed text-neutral-600">Files are opened with JavaScript inside this tab and processed in your device's memory. Close the tab and they're gone.</p>
+      </div>
+      <div>
+        <h3 class="flex items-center gap-2 font-semibold"><i data-icon="shield" class="h-4 w-4"></i>Enforced by your browser</h3>
+        <p class="mt-2 leading-relaxed text-neutral-600">A strict Content Security Policy only lets this page download its open-source libraries. Connections to any other server are blocked.</p>
+      </div>
+      <div>
+        <h3 class="flex items-center gap-2 font-semibold"><i data-icon="code" class="h-4 w-4"></i>Open-source engines</h3>
+        <p class="mt-2 leading-relaxed text-neutral-600">Built with pdf-lib, PDF.js and JSZip. Open your browser's DevTools → Network tab while you work: no uploads.</p>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Full-window drop hint -->
+  <div id="drop-overlay" class="pointer-events-none fixed inset-0 z-40 grid place-items-center bg-white/80 p-6 backdrop-blur-sm" hidden>
+    <div class="rounded-2xl border-2 border-dashed border-neutral-950 bg-white px-10 py-8 text-center shadow-xl">
+      <span class="dz-icon"><i data-icon="upload" class="h-6 w-6"></i></span>
+      <p id="drop-overlay-text" class="mt-4 text-lg font-semibold">Drop files</p>
+      <p class="mt-1 text-sm text-neutral-600">They stay on this device.</p>
+    </div>
+  </div>
+
+  <!-- Toasts -->
+  <div id="toasts" class="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex flex-col items-stretch gap-2 p-4 sm:left-auto sm:right-0 sm:w-[26rem]" aria-live="polite"></div>
+
+  <script type="module">
+    /* =====================================================================
+       LocalPDF — everything below runs in this tab. No network calls are
+       made with your files; libraries are the only things fetched.
+       ===================================================================== */
+
+    // ---------- Constants ----------
+    const PDFJS_BASE = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38';
+    const PAGE_SIZES = { a4: [595.28, 841.89], letter: [612, 792] }; // PDF points (1/72 in)
+    const MARGINS = { none: 0, small: 18, large: 36 };               // 0, 0.25 in, 0.5 in
+    const PX_TO_PT = 0.75;            // "Fit to image" treats pixels as 96 DPI
+    const PDF_MAX_SIDE = 14400;       // largest page side most viewers accept (200 in)
+    const THUMB_MAX = 480;            // longest side of image thumbnails (px)
+    const MAX_CANVAS_PIXELS = 16_000_000; // safe canvas area across browsers (incl. iOS)
+    const MAX_CANVAS_SIDE = 16_000;
+
+    // ---------- Icons (Lucide, ISC license) ----------
+    const ICONS = {
+      shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+      lock: '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+      code: '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>',
+      image: '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/>',
+      layers: '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
+      scissors: '<circle cx="6" cy="6" r="3"/><path d="M8.12 8.12 12 12"/><path d="M20 4 8.12 15.88"/><circle cx="6" cy="18" r="3"/><path d="M14.8 14.8 20 20"/>',
+      fileOut: '<path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M4 7V4a2 2 0 0 1 2-2 2 2 0 0 0-2 2"/><path d="M4.06 13.33A2 2 0 0 0 4 14v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v3"/><path d="m5 11-3 3"/><path d="m5 17-3-3h10"/>',
+      file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+      text: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+      upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
+      download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
+      plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+      x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+      up: '<path d="m18 15-6-6-6 6"/>',
+      down: '<path d="m6 9 6 6 6-6"/>',
+      left: '<path d="m15 18-6-6 6-6"/>',
+      right: '<path d="m9 18 6-6-6-6"/>',
+      grip: '<circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/>',
+      check: '<path d="M20 6 9 17l-5-5"/>',
+      alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+      info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+      copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+      trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2"/>',
+      sort: '<path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="M20 8h-5"/><path d="M15 10V6.5a2.5 2.5 0 0 1 5 0V10"/><path d="M15 14h5l-5 6h5"/>',
+    };
+    const icon = (name, cls = 'h-5 w-5') =>
+      `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+    const SPINNER = '<svg class="h-4 w-4 shrink-0 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".25" stroke-width="3"/><path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>';
+
+    // ---------- Small helpers ----------
+    const $ = (sel, root = document) => root.querySelector(sel);
+    const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+    const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+    const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+    const radioValue = (name) => $(`input[name="${name}"]:checked`)?.value;
+    const pluralize = (n, word, plural = `${word}s`) => `${n.toLocaleString()} ${n === 1 ? word : plural}`;
+    const baseName = (name) => (name.replace(/\.[^./\\]+$/, '').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'document');
+    const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+    let idCounter = 0;
+    const nextId = () => ++idCounter;
+
+    function formatBytes(bytes) {
+      if (bytes < 1024) return `${bytes} B`;
+      const units = ['KB', 'MB', 'GB'];
+      let v = bytes / 1024, i = 0;
+      while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+      return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
+    }
+
+    function nameList(files) {
+      const names = files.slice(0, 2).map((f) => `“${f.name}”`);
+      const rest = files.length - names.length;
+      return rest > 0 ? `${names.join(', ')} and ${rest} more` : names.join(' and ');
+    }
+
+    function moveItem(arr, from, to) {
+      if (to < 0 || to >= arr.length || from === to) return false;
+      arr.splice(to, 0, arr.splice(from, 1)[0]);
+      return true;
+    }
+
+    function downloadBlob(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = Object.assign(document.createElement('a'), { href: url, download: filename });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    }
+
+    const canvasToBlob = (canvas, type, quality) => new Promise((resolve, reject) => {
+      canvas.toBlob((blob) => blob ? resolve(blob) : reject(new FriendlyError(
+        'Ran out of memory',
+        "Your browser couldn't create the image. Try a lower resolution or fewer pages at a time.")), type, quality);
+    });
+
+    const isImageFile = (f) => /^image\/(jpeg|png)$/.test(f.type) || /\.(jpe?g|png)$/i.test(f.name);
+    const isPdfFile = (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+
+    // ---------- Friendly errors & toasts ----------
+    class FriendlyError extends Error {
+      constructor(title, message, code) { super(message); this.title = title; this.code = code; }
+    }
+
+    const toastRoot = $('#toasts');
+    const TOAST_STYLES = {
+      error:   { icon: 'alert', border: 'border-red-300',     badge: 'bg-red-600 text-white' },
+      warning: { icon: 'alert', border: 'border-amber-300',   badge: 'bg-amber-400 text-neutral-950' },
+      success: { icon: 'check', border: 'border-emerald-300', badge: 'bg-emerald-600 text-white' },
+      info:    { icon: 'info',  border: 'border-neutral-300', badge: 'bg-neutral-950 text-white' },
+    };
+
+    function toast(type, title, message = '', timeout = type === 'error' ? 12000 : 7000) {
+      const s = TOAST_STYLES[type];
+      const el = document.createElement('div');
+      el.className = `toast pointer-events-auto flex w-full items-start gap-3 rounded-xl border ${s.border} bg-white p-4 shadow-lg shadow-neutral-950/10`;
+      el.setAttribute('role', type === 'error' ? 'alert' : 'status');
+      el.innerHTML = `
+        <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full ${s.badge}">${icon(s.icon, 'h-4 w-4')}</span>
+        <div class="min-w-0 flex-1 pt-0.5">
+          <p class="text-sm font-semibold text-neutral-950">${escapeHtml(title)}</p>
+          ${message ? `<p class="mt-1 text-sm leading-relaxed text-neutral-700">${escapeHtml(message)}</p>` : ''}
+        </div>
+        <button type="button" class="icon-btn -mr-1 -mt-1" aria-label="Dismiss">${icon('x', 'h-4 w-4')}</button>`;
+      const close = () => { el.classList.add('toast-out'); setTimeout(() => el.remove(), 200); };
+      let timer = setTimeout(close, timeout);
+      el.querySelector('button').addEventListener('click', close);
+      el.addEventListener('mouseenter', () => clearTimeout(timer));
+      el.addEventListener('mouseleave', () => { timer = setTimeout(close, 3000); });
+      toastRoot.append(el);
+      while (toastRoot.children.length > 4) toastRoot.firstElementChild.remove();
+    }
+    const notify = {
+      error: (t, m) => toast('error', t, m),
+      warn: (t, m) => toast('warning', t, m),
+      info: (t, m) => toast('info', t, m),
+      success: (t, m) => toast('success', t, m),
+    };
+
+    function reportError(err, fallbackTitle = 'Something went wrong') {
+      if (err instanceof FriendlyError) return notify.error(err.title, err.message);
+      console.error(err);
+      const msg = String(err?.message || err || '');
+      if (err instanceof RangeError && /allocation|memory|invalid array length/i.test(msg)) {
+        return notify.error('Ran out of memory', 'These files are too large for your browser to handle at once. Try fewer or smaller files.');
+      }
+      notify.error(fallbackTitle, `An unexpected problem stopped this from finishing.${msg ? ` (${msg})` : ''}`);
+    }
+
+    // ---------- Progress bars & busy buttons ----------
+    function progressBar(el) {
+      el.innerHTML = `
+        <div class="flex items-center justify-between gap-3 text-sm">
+          <span data-label class="truncate font-medium text-neutral-800" aria-live="polite"></span>
+          <span data-pct class="tabular-nums text-neutral-500"></span>
+        </div>
+        <div class="mt-2 h-2 overflow-hidden rounded-full bg-neutral-200" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+          <div data-bar class="h-full rounded-full bg-neutral-950 transition-[width] duration-200" style="width:0%"></div>
+        </div>`;
+      const label = $('[data-label]', el), pct = $('[data-pct]', el), bar = $('[data-bar]', el), track = $('[role=progressbar]', el);
+      return {
+        set(text, fraction) {
+          const p = Math.round(Math.min(1, Math.max(0, fraction)) * 100);
+          el.hidden = false;
+          label.textContent = text;
+          pct.textContent = `${p}%`;
+          bar.style.width = `${p}%`;
+          track.setAttribute('aria-valuenow', p);
+        },
+        hide() { el.hidden = true; bar.style.width = '0%'; },
+      };
+    }
+
+    function setBusy(btn, text) {
+      btn.disabled = true;
+      btn.setAttribute('aria-busy', 'true');
+      btn.innerHTML = `${SPINNER}<span>${escapeHtml(text)}</span>`;
+    }
+    function setButton(btn, iconName, text, disabled) {
+      btn.removeAttribute('aria-busy');
+      btn.disabled = disabled;
+      btn.innerHTML = `${icon(iconName, 'h-4 w-4')}<span>${escapeHtml(text)}</span>`;
+    }
+
+    // "Done" card shown after a PDF/ZIP is generated
+    const resultUrls = new Map();
+    function showResult(container, { blob, name, detail }) {
+      if (resultUrls.has(container)) URL.revokeObjectURL(resultUrls.get(container));
+      const url = URL.createObjectURL(blob);
+      resultUrls.set(container, url);
+      container.innerHTML = `
+        <div class="flex flex-wrap items-center gap-4 rounded-xl border-2 border-neutral-950 bg-white p-4">
+          <span class="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-emerald-600 text-white">${icon('check')}</span>
+          <div class="min-w-0 flex-1">
+            <p class="truncate font-semibold" title="${escapeHtml(name)}">${escapeHtml(name)}</p>
+            <p class="text-sm text-neutral-600">${escapeHtml(detail)} · your download has started</p>
+          </div>
+          <a class="btn-secondary" href="${url}" download="${escapeHtml(name)}">${icon('download', 'h-4 w-4')}Download again</a>
+        </div>`;
+      downloadBlob(blob, name);
+    }
+    function clearResult(container) {
+      if (resultUrls.has(container)) { URL.revokeObjectURL(resultUrls.get(container)); resultUrls.delete(container); }
+      container.innerHTML = '';
+    }
+
+    // ---------- Page ranges ("1-3, 5, 8-") ----------
+    function parsePageRanges(input, pageCount) {
+      const text = input.toLowerCase().replace(/[–—−]/g, '-').replace(/\s*-\s*/g, '-').trim();
+      if (!text) throw new RangeError('Enter the pages you want, like 1-3, 5.');
+      const groups = [];
+      for (const part of text.split(/[\s,;]+/).filter(Boolean)) {
+        let a, b;
+        if (part === 'all') { a = 1; b = pageCount; }
+        else if (/^\d+$/.test(part)) { a = b = parseInt(part, 10); }
+        else {
+          const m = part.match(/^(\d*)-(\d*)$/);
+          if (!m || (!m[1] && !m[2])) throw new RangeError(`“${part}” isn't a page or range. Use numbers like 4 or 2-7.`);
+          a = m[1] ? parseInt(m[1], 10) : 1;
+          b = m[2] ? parseInt(m[2], 10) : pageCount;
+        }
+        if (a < 1 || b < 1) throw new RangeError('Page numbers start at 1.');
+        const highest = Math.max(a, b);
+        if (highest > pageCount) throw new RangeError(`There's no page ${highest} — this PDF has ${pluralize(pageCount, 'page')}.`);
+        if (a > b) throw new RangeError(`“${part}” runs backwards. Did you mean ${b}-${a}?`);
+        groups.push([a, b]);
+      }
+      return groups;
+    }
+    function groupsToPages(groups) {
+      const seen = new Set(), pages = [];
+      for (const [a, b] of groups) for (let p = a; p <= b; p++) if (!seen.has(p)) { seen.add(p); pages.push(p); }
+      return pages;
+    }
+    function compressPages(sorted) {
+      const parts = [];
+      for (let i = 0; i < sorted.length; i++) {
+        const start = sorted[i];
+        while (i + 1 < sorted.length && sorted[i + 1] === sorted[i] + 1) i++;
+        parts.push(start === sorted[i] ? `${start}` : `${start}-${sorted[i]}`);
+      }
+      return parts.join(', ');
+    }
+    const rangeLabel = (groups) => groups.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)).join('_');
+
+    // ---------- Library loading ----------
+    const LIB_HELP = 'LocalPDF downloads its open-source engines from a CDN the first time you use it. Check your internet connection and reload the page.';
+    function requirePdfLib() {
+      if (!window.PDFLib) throw new FriendlyError("Couldn't load the PDF engine", LIB_HELP, 'LIB_LOAD');
+      return window.PDFLib;
+    }
+    function requireZip() {
+      if (!window.JSZip) throw new FriendlyError("Couldn't load the ZIP engine", LIB_HELP, 'LIB_LOAD');
+      return window.JSZip;
+    }
+
+    let pdfjsPromise = null;
+    function loadPdfjs() {
+      pdfjsPromise ??= import(`${PDFJS_BASE}/build/pdf.min.mjs`).then((lib) => {
+        lib.GlobalWorkerOptions.workerSrc = `${PDFJS_BASE}/build/pdf.worker.min.mjs`;
+        return lib;
+      }, (err) => { pdfjsPromise = null; throw err; });
+      return pdfjsPromise;
+    }
+
+    const looksLikePdf = (bytes) => new TextDecoder('latin1').decode(bytes.subarray(0, 1024)).includes('%PDF-');
+
+    const notPdfError = (name) => new FriendlyError('Not a PDF', `“${name}” doesn't contain PDF data. It may be a different file type that was renamed to .pdf.`);
+    const damagedError = (name) => new FriendlyError('Damaged PDF', `“${name}” couldn't be read — it looks corrupted or incomplete. Try downloading or exporting it again.`);
+    const passwordError = (name) => new FriendlyError('Password-protected PDF', `“${name}” is locked with a password, so LocalPDF can't read it. Open it in a PDF viewer with the password, use Print → Save as PDF to make an unlocked copy, then try again.`);
+    const restrictedError = (name) => new FriendlyError('Protected PDF', `“${name}” has security restrictions that block editing. Open it in a PDF viewer and use Print → Save as PDF to make an unrestricted copy, then try again.`);
+
+    /** Opens a PDF with PDF.js (rendering + text). `bytes` is copied, so the caller keeps its buffer. */
+    async function openWithPdfjs(bytes, name) {
+      if (!looksLikePdf(bytes)) throw notPdfError(name);
+      let lib;
+      try { lib = await loadPdfjs(); }
+      catch (err) { console.error(err); throw new FriendlyError("Couldn't load the PDF viewer engine", LIB_HELP, 'LIB_LOAD'); }
+      const task = lib.getDocument({
+        data: bytes.slice(),            // PDF.js transfers (detaches) the buffer it receives
+        isEvalSupported: false,
+        enableXfa: false,
+        cMapUrl: `${PDFJS_BASE}/cmaps/`,
+        cMapPacked: true,
+        standardFontDataUrl: `${PDFJS_BASE}/standard_fonts/`,
+        verbosity: lib.VerbosityLevel.ERRORS,
+      });
+      try {
+        return await task.promise;
+      } catch (err) {
+        if (err?.name === 'PasswordException') throw passwordError(name);
+        if (err?.name === 'InvalidPDFException') throw damagedError(name);
+        console.error(err);
+        throw new FriendlyError("Couldn't open this PDF", `“${name}” couldn't be read. It may be damaged or use features that aren't supported.`);
+      }
+    }
+
+    /** Opens a PDF with pdf-lib (merging / extracting pages). */
+    async function openWithPdfLib(bytes, name) {
+      const { PDFDocument } = requirePdfLib();
+      if (!looksLikePdf(bytes)) throw notPdfError(name);
+      let doc, pageCount;
+      try {
+        doc = await PDFDocument.load(bytes, { updateMetadata: false });
+        pageCount = doc.getPageCount(); // throws if the page tree is broken
+      } catch (err) {
+        if (/encrypt/i.test(err?.message || '')) {
+          // pdf-lib can't decrypt. Ask PDF.js whether a password is actually required,
+          // so we can explain the difference between "locked" and "restricted".
+          try {
+            const probe = await openWithPdfjs(bytes, name);
+            probe.destroy();
+            throw restrictedError(name);
+          } catch (probeErr) {
+            if (probeErr instanceof FriendlyError && probeErr.title === 'Protected PDF') throw probeErr;
+            throw passwordError(name);
+          }
+        }
+        console.error(err);
+        throw damagedError(name);
+      }
+      if (!pageCount) throw damagedError(name);
+      return doc;
+    }
+
+    /** Renders one PDF page onto a new canvas, keeping within safe canvas limits. */
+    async function renderPage(pdf, pageNumber, { cssWidth, dpi }) {
+      const page = await pdf.getPage(pageNumber);
+      try {
+        const base = page.getViewport({ scale: 1 });
+        const wanted = cssWidth ? (cssWidth * Math.min(window.devicePixelRatio || 1, 2)) / base.width : dpi / 72;
+        const limit = Math.min(
+          Math.sqrt(MAX_CANVAS_PIXELS / (base.width * base.height)),
+          MAX_CANVAS_SIDE / Math.max(base.width, base.height),
+        );
+        const scale = Math.min(wanted, limit);
+        const viewport = page.getViewport({ scale });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.floor(viewport.width));
+        canvas.height = Math.max(1, Math.floor(viewport.height));
+        await page.render({ canvasContext: canvas.getContext('2d', { alpha: false }), viewport }).promise;
+        return { canvas, reduced: scale < wanted * 0.999 };
+      } finally {
+        page.cleanup();
+      }
+    }
+
+    // ---------- Image helpers ----------
+    function sniffImage(bytes) {
+      if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'jpg';
+      if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'png';
+      return null;
+    }
+
+    /** Reads the EXIF orientation tag (1–8) from a JPEG. Phones store rotation here instead of rotating pixels. */
+    function jpegOrientation(bytes) {
+      try {
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        if (view.getUint16(0) !== 0xffd8) return 1;
+        let offset = 2;
+        while (offset + 4 <= view.byteLength) {
+          const marker = view.getUint16(offset);
+          if ((marker & 0xff00) !== 0xff00 || marker === 0xffda) break; // start of image data
+          const length = view.getUint16(offset + 2);
+          if (marker === 0xffe1 && view.getUint32(offset + 4) === 0x45786966) { // "Exif"
+            const tiff = offset + 10;
+            const little = view.getUint16(tiff) === 0x4949;
+            const ifd = tiff + view.getUint32(tiff + 4, little);
+            const count = view.getUint16(ifd, little);
+            for (let i = 0; i < count; i++) {
+              const entry = ifd + 2 + i * 12;
+              if (view.getUint16(entry, little) === 0x0112) return view.getUint16(entry + 8, little) || 1;
+            }
+            return 1;
+          }
+          offset += 2 + length;
+        }
+      } catch { /* malformed EXIF: treat as upright */ }
+      return 1;
+    }
+
+    async function decodeImage(file) {
+      const url = URL.createObjectURL(file);
+      try {
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        if (!img.naturalWidth || !img.naturalHeight) throw new Error('Image has no size');
+        return img;
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+
+    /** Validates an image and makes a small thumbnail. Browsers apply EXIF rotation when drawing. */
+    async function readImage(file) {
+      const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+      const kind = sniffImage(head);
+      const img = await decodeImage(file);
+      const width = img.naturalWidth, height = img.naturalHeight;
+      const k = Math.min(1, THUMB_MAX / Math.max(width, height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(width * k));
+      canvas.height = Math.max(1, Math.round(height * k));
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      const thumb = await canvasToBlob(canvas, kind === 'jpg' ? 'image/jpeg' : 'image/png', 0.85);
+      canvas.width = canvas.height = 0;
+      return { kind, width, height, thumbUrl: URL.createObjectURL(thumb) };
+    }
+
+    /** Re-encodes an image through a canvas (fixes rotation, unusual encodings). */
+    async function reencodeImage(file, kind) {
+      const img = await decodeImage(file);
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      if (kind === 'jpg') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+      ctx.drawImage(img, 0, 0);
+      const blob = await canvasToBlob(canvas, kind === 'jpg' ? 'image/jpeg' : 'image/png', 0.92);
+      canvas.width = canvas.height = 0;
+      return new Uint8Array(await blob.arrayBuffer());
+    }
+
+    /** Where an image sits on its page, in PDF points (origin bottom-left). Shared by preview and export. */
+    function imagePageLayout(imgW, imgH, { size, orientation, margin }) {
+      const m = MARGINS[margin];
+      if (size === 'fit') {
+        let w = imgW * PX_TO_PT, h = imgH * PX_TO_PT;
+        const k = Math.min(1, (PDF_MAX_SIDE - 2 * m) / Math.max(w, h));
+        w *= k; h *= k;
+        return { pageW: w + 2 * m, pageH: h + 2 * m, x: m, y: m, w, h };
+      }
+      let [pageW, pageH] = PAGE_SIZES[size];
+      const landscape = orientation === 'landscape' || (orientation === 'auto' && imgW > imgH);
+      if (landscape) [pageW, pageH] = [pageH, pageW];
+      const s = Math.min((pageW - 2 * m) / imgW, (pageH - 2 * m) / imgH);
+      const w = imgW * s, h = imgH * s;
+      return { pageW, pageH, x: (pageW - w) / 2, y: (pageH - h) / 2, w, h };
+    }
+
+    // ---------- Reorderable lists (drag & drop + buttons) ----------
+    function makeSortable(listEl, getItems, onChange) {
+      let dragId = null;
+      const cleanup = () => {
+        dragId = null;
+        $$('.is-dragged, .is-drop-target', listEl).forEach((el) => el.classList.remove('is-dragged', 'is-drop-target'));
+      };
+      listEl.addEventListener('dragstart', (e) => {
+        const item = e.target.closest('[data-id]');
+        if (!item) return;
+        dragId = item.dataset.id;
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', item.dataset.id);
+        requestAnimationFrame(() => item.classList.add('is-dragged'));
+      });
+      listEl.addEventListener('dragover', (e) => {
+        if (dragId === null) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        const target = e.target.closest('[data-id]');
+        $$('.is-drop-target', listEl).forEach((el) => el !== target && el.classList.remove('is-drop-target'));
+        if (target && target.dataset.id !== dragId) target.classList.add('is-drop-target');
+      });
+      listEl.addEventListener('drop', (e) => {
+        if (dragId === null) return;
+        e.preventDefault();
+        const target = e.target.closest('[data-id]');
+        const items = getItems();
+        const from = items.findIndex((x) => String(x.id) === dragId);
+        const to = target ? items.findIndex((x) => String(x.id) === target.dataset.id) : -1;
+        cleanup();
+        if (from > -1 && to > -1 && moveItem(items, from, to)) onChange();
+      });
+      listEl.addEventListener('dragend', cleanup);
+    }
+
+    function refocus(listEl, id, action, fallback) {
+      const row = listEl.querySelector(`[data-id="${id}"]`);
+      const btn = row?.querySelector(`[data-action="${action}"]:not([disabled])`) || row?.querySelector('button:not([disabled])');
+      (btn || fallback)?.focus();
+    }
+
+    function bindDropzone(zone, input, handler) {
+      zone.addEventListener('click', () => input.click());
+      zone.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); }
+      });
+      input.addEventListener('change', () => {
+        if (input.files.length) handler([...input.files]);
+        input.value = '';
+      });
+    }
+
+    function hydrateIcons(root = document) {
+      for (const el of $$('i[data-icon]', root)) el.outerHTML = icon(el.dataset.icon, el.className);
+    }
+
+    /* =====================================================================
+       1. IMAGES TO PDF
+       ===================================================================== */
+    const img = {
+      items: [], pending: 0, busy: false,
+      els: {
+        drop: $('#img-drop'), input: $('#img-input'), work: $('#img-work'), list: $('#img-list'),
+        summary: $('#img-summary'), sort: $('#img-sort'), clear: $('#img-clear'),
+        build: $('#img-build'), result: $('#img-result'), orientField: $('#img-orient-field'),
+      },
+    };
+    img.progress = progressBar($('#img-progress'));
+
+    const imageOptions = () => ({ size: radioValue('img-size'), orientation: radioValue('img-orient'), margin: radioValue('img-margin') });
+
+    async function addImages(files) {
+      const ok = files.filter(isImageFile);
+      const skipped = files.filter((f) => !isImageFile(f));
+      if (skipped.length) {
+        let tip = '';
+        if (skipped.some((f) => /\.hei[cf]$/i.test(f.name))) tip = ' iPhone HEIC photos need to be exported as JPG first.';
+        else if (skipped.some(isPdfFile)) tip = ' To combine PDFs, use the Merge & Split tab.';
+        notify.warn(skipped.length === 1 ? 'File skipped' : `${skipped.length} files skipped`,
+          `${nameList(skipped)} ${skipped.length === 1 ? "isn't a JPG or PNG image" : "aren't JPG or PNG images"}.${tip}`);
+      }
+      if (!ok.length) return;
+      clearResult(img.els.result);
+      img.pending += ok.length;
+      renderImages();
+      for (const file of ok) {
+        try {
+          const meta = await readImage(file);
+          img.items.push({ id: nextId(), file, name: file.name, size: file.size, ...meta });
+        } catch (err) {
+          console.warn(err);
+          notify.error("Couldn't read an image", `“${file.name}” looks damaged or isn't really a JPG or PNG, so it was skipped.`);
+        } finally {
+          img.pending--;
+          renderImages();
+        }
+      }
+    }
+
+    function imageCard(item, index, total, opts) {
+      const L = imagePageLayout(item.width, item.height, opts);
+      const pct = (v) => `${(v * 100).toFixed(3)}%`;
+      const pageStyle = `aspect-ratio:${L.pageW.toFixed(2)} / ${L.pageH.toFixed(2)};${L.pageW < L.pageH ? 'height:100%' : 'width:100%'}`;
+      const imgStyle = `left:${pct(L.x / L.pageW)};top:${pct((L.pageH - L.y - L.h) / L.pageH)};width:${pct(L.w / L.pageW)};height:${pct(L.h / L.pageH)}`;
+      const name = escapeHtml(item.name);
+      return `
+        <li class="group cursor-grab active:cursor-grabbing" draggable="true" data-id="${item.id}">
+          <div class="relative aspect-square overflow-hidden rounded-xl border border-neutral-200 bg-neutral-100">
+            <div class="absolute inset-4 flex items-center justify-center">
+              <div class="relative max-h-full max-w-full bg-white shadow-sm ring-1 ring-neutral-300" style="${pageStyle}">
+                <img src="${item.thumbUrl}" alt="" draggable="false" class="absolute block max-w-none" style="${imgStyle}" />
+              </div>
+            </div>
+            <span class="num-badge absolute left-2 top-2" title="Page ${index + 1}">${index + 1}</span>
+            <button type="button" class="icon-btn absolute right-1.5 top-1.5 bg-white/95 ring-1 ring-neutral-200" data-action="remove" aria-label="Remove ${name}">${icon('x', 'h-4 w-4')}</button>
+            <div class="absolute bottom-1.5 right-1.5 flex gap-1">
+              <button type="button" class="icon-btn bg-white/95 ring-1 ring-neutral-200" data-action="prev" aria-label="Move ${name} earlier" ${index === 0 ? 'disabled' : ''}>${icon('left', 'h-4 w-4')}</button>
+              <button type="button" class="icon-btn bg-white/95 ring-1 ring-neutral-200" data-action="next" aria-label="Move ${name} later" ${index === total - 1 ? 'disabled' : ''}>${icon('right', 'h-4 w-4')}</button>
+            </div>
+          </div>
+          <p class="mt-2 truncate text-sm font-medium" title="${name}">${name}</p>
+          <p class="text-xs tabular-nums text-neutral-600">${formatBytes(item.size)} · ${item.width}×${item.height}</p>
+        </li>`;
+    }
+
+    function renderImages() {
+      const { items, pending, busy, els } = img;
+      const has = items.length > 0 || pending > 0;
+      els.work.hidden = !has;
+      els.drop.toggleAttribute('data-compact', has);
+      const opts = imageOptions();
+      const total = items.reduce((sum, it) => sum + it.size, 0);
+      els.summary.innerHTML =
+        (items.length ? `<span><strong class="font-semibold text-neutral-950">${pluralize(items.length, 'image')}</strong> · ${formatBytes(total)}</span>` : '') +
+        (pending ? `<span class="inline-flex items-center gap-1.5 text-neutral-600">${SPINNER}Reading ${pluralize(pending, 'image')}…</span>` : '');
+      els.list.innerHTML = items.map((it, i) => imageCard(it, i, items.length, opts)).join('');
+      els.sort.disabled = busy || items.length < 2;
+      els.clear.disabled = busy;
+      const fit = opts.size === 'fit';
+      $$('input[name="img-orient"]').forEach((r) => (r.disabled = fit));
+      els.orientField.title = fit ? 'Pages match each image, so orientation is automatic.' : '';
+      if (!busy) {
+        setButton(els.build, 'file', items.length ? `Create PDF · ${pluralize(items.length, 'page')}` : 'Create PDF', !items.length || pending > 0);
+      }
+    }
+
+    async function buildImagesPdf() {
+      if (img.busy || !img.items.length) return;
+      const { els } = img;
+      let PDFLib;
+      try { PDFLib = requirePdfLib(); } catch (err) { return reportError(err); }
+      const items = [...img.items];
+      const opts = imageOptions();
+      img.busy = true;
+      renderImages();
+      setBusy(els.build, 'Creating PDF…');
+      clearResult(els.result);
+      try {
+        const doc = await PDFLib.PDFDocument.create();
+        for (const [i, item] of items.entries()) {
+          img.progress.set(`Adding image ${i + 1} of ${items.length}`, i / items.length);
+          await nextFrame();
+          let bytes = new Uint8Array(await item.file.arrayBuffer());
+          let kind = sniffImage(bytes);
+          // Bake in phone rotation, and convert anything pdf-lib can't embed directly.
+          if (!kind || (kind === 'jpg' && jpegOrientation(bytes) !== 1)) {
+            kind = kind || 'png';
+            bytes = await reencodeImage(item.file, kind);
+          }
+          let embedded;
+          try {
+            embedded = kind === 'png' ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
+          } catch {
+            // Unusual encodings (e.g. CMYK, 16-bit) — let the browser decode and re-encode once.
+            try {
+              embedded = await doc.embedPng(await reencodeImage(item.file, 'png'));
+            } catch {
+              throw new FriendlyError("Couldn't add an image", `“${item.name}” has image data that couldn't be converted. Remove it (or re-save it as a standard JPG/PNG) and try again.`);
+            }
+          }
+          const L = imagePageLayout(embedded.width, embedded.height, opts);
+          const page = doc.addPage([L.pageW, L.pageH]);
+          page.drawImage(embedded, { x: L.x, y: L.y, width: L.w, height: L.h });
+        }
+        img.progress.set('Saving PDF…', 0.97);
+        await nextFrame();
+        const name = items.length === 1 ? `${baseName(items[0].name)}.pdf` : 'images.pdf';
+        doc.setTitle(name.replace(/\.pdf$/, ''));
+        doc.setCreator('LocalPDF');
+        doc.setProducer('LocalPDF (pdf-lib)');
+        const blob = new Blob([await doc.save()], { type: 'application/pdf' });
+        img.progress.set('Done', 1);
+        showResult(els.result, { blob, name, detail: `${pluralize(items.length, 'page')} · ${formatBytes(blob.size)}` });
+      } catch (err) {
+        reportError(err, "Couldn't create the PDF");
+      } finally {
+        img.busy = false;
+        img.progress.hide();
+        renderImages();
+      }
+    }
+
+    bindDropzone(img.els.drop, img.els.input, addImages);
+    makeSortable(img.els.list, () => img.items, () => { clearResult(img.els.result); renderImages(); });
+    img.els.list.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-action]');
+      if (!btn || img.busy) return;
+      const id = +btn.closest('[data-id]').dataset.id;
+      const i = img.items.findIndex((x) => x.id === id);
+      const action = btn.dataset.action;
+      if (action === 'remove') {
+        URL.revokeObjectURL(img.items[i].thumbUrl);
+        img.items.splice(i, 1);
+        clearResult(img.els.result);
+        renderImages();
+        const next = img.items[Math.min(i, img.items.length - 1)];
+        return next ? refocus(img.els.list, next.id, 'remove') : img.els.drop.focus();
+      }
+      if (moveItem(img.items, i, i + (action === 'prev' ? -1 : 1))) {
+        clearResult(img.els.result);
+        renderImages();
+        refocus(img.els.list, id, action);
+      }
+    });
+    img.els.sort.addEventListener('click', () => { img.items.sort(byName); clearResult(img.els.result); renderImages(); });
+    img.els.clear.addEventListener('click', () => {
+      img.items.forEach((it) => URL.revokeObjectURL(it.thumbUrl));
+      img.items = [];
+      clearResult(img.els.result);
+      renderImages();
+      img.els.drop.focus();
+    });
+    $$('input[name^="img-"]').forEach((r) => r.addEventListener('change', () => { clearResult(img.els.result); renderImages(); }));
+    img.els.build.addEventListener('click', buildImagesPdf);
+
+    /* =====================================================================
+       2a. MERGE PDFs
+       ===================================================================== */
+    const merge = {
+      items: [], pending: [], busy: false,
+      els: {
+        drop: $('#merge-drop'), input: $('#merge-input'), work: $('#merge-work'), list: $('#merge-list'),
+        summary: $('#merge-summary'), sort: $('#merge-sort'), clear: $('#merge-clear'),
+        build: $('#merge-build'), hint: $('#merge-hint'), result: $('#merge-result'),
+      },
+    };
+    merge.progress = progressBar($('#merge-progress'));
+
+    async function addMergeFiles(files) {
+      const pdfs = files.filter(isPdfFile);
+      const skipped = files.filter((f) => !isPdfFile(f));
+      if (skipped.length) {
+        notify.warn(skipped.length === 1 ? 'File skipped' : `${skipped.length} files skipped`,
+          `${nameList(skipped)} ${skipped.length === 1 ? "isn't a PDF" : "aren't PDFs"}.${skipped.some(isImageFile) ? ' To turn images into a PDF, use the Images to PDF tab.' : ''}`);
+      }
+      if (!pdfs.length) return;
+      clearResult(merge.els.result);
+      for (const file of pdfs) {
+        const ticket = { name: file.name };
+        merge.pending.push(ticket);
+        renderMerge();
+        try {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          const doc = await openWithPdfLib(bytes, file.name);
+          merge.items.push({ id: nextId(), name: file.name, size: file.size, doc, pageCount: doc.getPageCount() });
+        } catch (err) {
+          reportError(err, `Couldn't open “${file.name}”`);
+        } finally {
+          merge.pending.splice(merge.pending.indexOf(ticket), 1);
+          renderMerge();
+        }
+      }
+    }
+
+    function renderMerge() {
+      const { items, pending, busy, els } = merge;
+      const has = items.length > 0 || pending.length > 0;
+      els.work.hidden = !has;
+      els.drop.toggleAttribute('data-compact', has);
+      const totalPages = items.reduce((s, it) => s + it.pageCount, 0);
+      const totalSize = items.reduce((s, it) => s + it.size, 0);
+      els.summary.innerHTML = items.length
+        ? `<span><strong class="font-semibold text-neutral-950">${pluralize(items.length, 'file')}</strong> · ${pluralize(totalPages, 'page')} · ${formatBytes(totalSize)}</span>`
+        : '';
+      els.list.innerHTML = items.map((it, i) => {
+        const name = escapeHtml(it.name);
+        return `
+          <li class="flex cursor-grab items-center gap-3 rounded-xl border border-neutral-200 bg-white p-2.5 pr-2 active:cursor-grabbing sm:p-3" draggable="true" data-id="${it.id}">
+            <span class="hidden text-neutral-400 sm:block" aria-hidden="true">${icon('grip', 'h-4 w-4')}</span>
+            <span class="num-badge hidden sm:inline">${i + 1}</span>
+            <span class="pdf-badge">PDF</span>
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-sm font-semibold" title="${name}">${name}</p>
+              <p class="text-xs tabular-nums text-neutral-600">${pluralize(it.pageCount, 'page')} · ${formatBytes(it.size)}</p>
+            </div>
+            <div class="flex flex-col sm:flex-row">
+              <button type="button" class="icon-btn" data-action="up" aria-label="Move ${name} up" ${i === 0 ? 'disabled' : ''}>${icon('up', 'h-4 w-4')}</button>
+              <button type="button" class="icon-btn" data-action="down" aria-label="Move ${name} down" ${i === items.length - 1 ? 'disabled' : ''}>${icon('down', 'h-4 w-4')}</button>
+            </div>
+            <button type="button" class="icon-btn" data-action="remove" aria-label="Remove ${name}">${icon('x', 'h-4 w-4')}</button>
+          </li>`;
+      }).join('') + pending.map((p) => `
+          <li class="flex items-center gap-3 rounded-xl border border-dashed border-neutral-300 bg-neutral-50 p-3 text-sm text-neutral-600">
+            ${SPINNER}<span class="truncate">Reading “${escapeHtml(p.name)}”…</span>
+          </li>`).join('');
+      els.sort.disabled = busy || items.length < 2;
+      els.clear.disabled = busy;
+      els.hint.textContent = items.length === 1 && !pending.length && !busy ? 'Add at least one more PDF to merge.' : '';
+      if (!busy) {
+        setButton(els.build, 'layers', items.length >= 2 ? `Merge ${items.length} PDFs · ${pluralize(totalPages, 'page')}` : 'Merge PDFs', items.length < 2 || pending.length > 0);
+      }
+    }
+
+    async function buildMerge() {
+      if (merge.busy || merge.items.length < 2) return;
+      const { els } = merge;
+      let PDFLib;
+      try { PDFLib = requirePdfLib(); } catch (err) { return reportError(err); }
+      const items = [...merge.items];
+      merge.busy = true;
+      renderMerge();
+      setBusy(els.build, 'Merging…');
+      clearResult(els.result);
+      try {
+        const out = await PDFLib.PDFDocument.create();
+        for (const [i, it] of items.entries()) {
+          merge.progress.set(`Copying “${it.name}” (${i + 1} of ${items.length})`, i / items.length);
+          await nextFrame();
+          try {
+            const pages = await out.copyPages(it.doc, it.doc.getPageIndices());
+            pages.forEach((p) => out.addPage(p));
+          } catch (err) {
+            console.error(err);
+            throw new FriendlyError("Couldn't merge a file", `Pages in “${it.name}” couldn't be copied — the file may be damaged. Remove it and try again.`);
+          }
+        }
+        merge.progress.set('Saving merged PDF…', 0.97);
+        await nextFrame();
+        out.setTitle('Merged document');
+        out.setCreator('LocalPDF');
+        out.setProducer('LocalPDF (pdf-lib)');
+        const blob = new Blob([await out.save()], { type: 'application/pdf' });
+        showResult(els.result, { blob, name: 'merged.pdf', detail: `${pluralize(out.getPageCount(), 'page')} · ${formatBytes(blob.size)}` });
+      } catch (err) {
+        reportError(err, "Couldn't merge the PDFs");
+      } finally {
+        merge.busy = false;
+        merge.progress.hide();
+        renderMerge();
+      }
+    }
+
+    bindDropzone(merge.els.drop, merge.els.input, addMergeFiles);
+    makeSortable(merge.els.list, () => merge.items, () => { clearResult(merge.els.result); renderMerge(); });
+    merge.els.list.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-action]');
+      if (!btn || merge.busy) return;
+      const id = +btn.closest('[data-id]').dataset.id;
+      const i = merge.items.findIndex((x) => x.id === id);
+      const action = btn.dataset.action;
+      clearResult(merge.els.result);
+      if (action === 'remove') {
+        merge.items.splice(i, 1);
+        renderMerge();
+        const next = merge.items[Math.min(i, merge.items.length - 1)];
+        return next ? refocus(merge.els.list, next.id, 'remove') : merge.els.drop.focus();
+      }
+      if (moveItem(merge.items, i, i + (action === 'up' ? -1 : 1))) {
+        renderMerge();
+        refocus(merge.els.list, id, action);
+      }
+    });
+    merge.els.sort.addEventListener('click', () => { merge.items.sort(byName); clearResult(merge.els.result); renderMerge(); });
+    merge.els.clear.addEventListener('click', () => { merge.items = []; clearResult(merge.els.result); renderMerge(); merge.els.drop.focus(); });
+    merge.els.build.addEventListener('click', buildMerge);
+
+    /* =====================================================================
+       2b. EXTRACT PAGES (split)
+       ===================================================================== */
+    const split = {
+      file: null, doc: null, pdf: null, pageCount: 0, selected: new Set(), groups: null, error: null,
+      loading: null, busy: false, gen: 0,
+      els: {
+        drop: $('#split-drop'), input: $('#split-input'), file: $('#split-file'), work: $('#split-work'),
+        range: $('#split-range'), rangeMsg: $('#split-range-msg'), pages: $('#split-pages'),
+        build: $('#split-build'), result: $('#split-result'), outHint: $('#split-out-hint'),
+      },
+    };
+    split.progress = progressBar($('#split-progress'));
+
+    function pickSinglePdf(files, tool) {
+      const pdfs = files.filter(isPdfFile);
+      if (!pdfs.length) {
+        notify.warn("That's not a PDF", `${nameList(files)} ${files.length === 1 ? "isn't a PDF file" : "aren't PDF files"}.${files.some(isImageFile) ? ' To turn images into a PDF, use the Images to PDF tab.' : ''}`);
+        return null;
+      }
+      if (pdfs.length > 1) {
+        notify.info('One PDF at a time', `Using “${pdfs[0].name}”.${tool === 'split' ? ' To combine several PDFs, switch to Merge PDFs.' : ''}`);
+      }
+      return pdfs[0];
+    }
+
+    function fileCard({ name, detail, loading }) {
+      const safe = escapeHtml(name);
+      return `
+        <div class="flex items-center gap-3 rounded-xl border border-neutral-200 bg-neutral-50 p-3 sm:p-4">
+          <span class="pdf-badge">PDF</span>
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-sm font-semibold" title="${safe}">${safe}</p>
+            <p class="mt-0.5 flex items-center gap-1.5 text-sm tabular-nums text-neutral-600">${loading ? SPINNER : ''}${escapeHtml(detail)}</p>
+          </div>
+          ${loading ? '' : `
+            <button type="button" class="btn-ghost" data-action="replace">Replace</button>
+            <button type="button" class="icon-btn" data-action="remove" aria-label="Remove ${safe}">${icon('x')}</button>`}
+        </div>`;
+    }
+
+    // Lazily render page thumbnails one at a time as they scroll into view.
+    const thumbQueue = (() => {
+      let queue = [], running = false;
+      async function run() {
+        if (running) return;
+        running = true;
+        while (queue.length) {
+          const task = queue.shift();
+          try { await task(); } catch (err) { console.warn('Thumbnail failed', err); }
+        }
+        running = false;
+      }
+      return { push(task) { queue.push(task); run(); }, clear() { queue = []; } };
+    })();
+
+    const tileObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        tileObserver.unobserve(entry.target);
+        const tile = entry.target, gen = split.gen, pdf = split.pdf;
+        thumbQueue.push(async () => {
+          if (gen !== split.gen || !tile.isConnected) return;
+          const { canvas } = await renderPage(pdf, +tile.dataset.page, { cssWidth: 150 });
+          if (gen !== split.gen) return;
+          canvas.className = 'tile-canvas';
+          tile.querySelector('.tile-ph')?.replaceWith(canvas);
+        });
+      }
+    }, { rootMargin: '300px 0px' });
+
+    function resetSplit() {
+      split.gen++;
+      tileObserver.disconnect();
+      thumbQueue.clear();
+      split.pdf?.destroy();
+      Object.assign(split, { file: null, doc: null, pdf: null, pageCount: 0, selected: new Set(), groups: null, error: null });
+      split.els.range.value = '';
+      split.els.pages.innerHTML = '';
+      clearResult(split.els.result);
+    }
+
+    async function setSplitFile(files) {
+      const file = pickSinglePdf(files, 'split');
+      if (!file) return;
+      if (split.busy) return notify.info('Almost done', 'Wait for the current extraction to finish, then add the next PDF.');
+      const gen = ++split.gen;
+      split.loading = file;
+      renderSplit();
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const doc = await openWithPdfLib(bytes, file.name);
+        if (gen !== split.gen) return;
+        resetSplit();
+        Object.assign(split, { file, doc, pageCount: doc.getPageCount() });
+        buildTiles();
+        onSplitRangeInput();
+        loadSplitPreviews(split.gen, bytes);
+      } catch (err) {
+        if (gen === split.gen) reportError(err, `Couldn't open “${file.name}”`);
+      } finally {
+        if (split.loading === file) { split.loading = null; renderSplit(); }
+      }
+    }
+
+    async function loadSplitPreviews(gen, bytes) {
+      try {
+        const pdf = await openWithPdfjs(bytes, split.file.name);
+        if (gen !== split.gen) return pdf.destroy();
+        split.pdf = pdf;
+        $$('.page-tile', split.els.pages).forEach((t) => tileObserver.observe(t));
+      } catch (err) {
+        console.warn('Previews unavailable', err);
+        if (gen === split.gen) notify.warn('Page previews unavailable', 'You can still extract pages by number.');
+      }
+    }
+
+    function buildTiles() {
+      const html = [];
+      for (let p = 1; p <= split.pageCount; p++) {
+        html.push(`<button type="button" class="page-tile" data-page="${p}" aria-pressed="false" aria-label="Page ${p}">
+            <span class="tile-frame"><span class="tile-ph">${p}</span><span class="tile-check">${icon('check', 'h-3.5 w-3.5')}</span></span>
+            <span class="tile-num">${p}</span>
+          </button>`);
+      }
+      split.els.pages.innerHTML = html.join('');
+    }
+
+    function onSplitRangeInput() {
+      const value = split.els.range.value;
+      split.error = null;
+      split.groups = null;
+      if (!value.trim()) {
+        split.selected = new Set();
+      } else {
+        try {
+          split.groups = parsePageRanges(value, split.pageCount);
+          split.selected = new Set(groupsToPages(split.groups));
+        } catch (err) {
+          split.error = err.message;
+        }
+      }
+      for (const tile of split.els.pages.children) {
+        tile.setAttribute('aria-pressed', split.selected.has(+tile.dataset.page) ? 'true' : 'false');
+      }
+      clearResult(split.els.result);
+      renderSplit();
+    }
+
+    function renderSplit() {
+      const { els, file, loading, busy, error, selected, groups, pageCount } = split;
+      els.drop.hidden = Boolean(file || loading);
+      els.work.hidden = !file || Boolean(loading);
+      if (loading) {
+        els.file.innerHTML = fileCard({ name: loading.name, detail: `Opening · ${formatBytes(loading.size)}`, loading: true });
+      } else if (file) {
+        els.file.innerHTML = fileCard({ name: file.name, detail: `${pluralize(pageCount, 'page')} · ${formatBytes(file.size)}` });
+      } else {
+        els.file.innerHTML = '';
+      }
+      if (!file) return;
+
+      els.range.setAttribute('aria-invalid', error ? 'true' : 'false');
+      if (error) {
+        els.rangeMsg.className = 'mt-2 flex items-center gap-1.5 text-sm font-medium text-red-700';
+        els.rangeMsg.innerHTML = `${icon('alert', 'h-4 w-4 shrink-0')}<span>${escapeHtml(error)}</span>`;
+      } else {
+        els.rangeMsg.className = 'mt-2 flex items-center gap-1.5 text-sm text-neutral-600';
+        els.rangeMsg.textContent = selected.size
+          ? `${pluralize(selected.size, 'page')} selected of ${pageCount}.`
+          : 'Type page numbers and ranges — “8-” means page 8 to the end.';
+      }
+      const perRange = radioValue('split-out') === 'each';
+      const rangeCount = groups?.length || 0;
+      els.outHint.textContent = perRange
+        ? (rangeCount > 1 ? `You'll get ${rangeCount} PDFs in a .zip file.` : 'Each comma-separated range becomes its own PDF.')
+        : 'All selected pages go into one new PDF, in the order typed.';
+      if (!busy) {
+        const ok = selected.size > 0 && !error;
+        const label = !ok ? 'Extract pages'
+          : perRange && rangeCount > 1 ? `Extract ${rangeCount} PDFs (.zip)`
+          : `Extract ${pluralize(selected.size, 'page')}`;
+        setButton(els.build, 'scissors', label, !ok);
+      }
+    }
+
+    async function buildSplit() {
+      if (split.busy || !split.doc) return;
+      const { els, doc, file } = split;
+      let PDFLib, groups;
+      try {
+        PDFLib = requirePdfLib();
+        groups = parsePageRanges(els.range.value, split.pageCount);
+      } catch (err) {
+        return err instanceof RangeError ? notify.error('Check the page numbers', err.message) : reportError(err);
+      }
+      const perRange = radioValue('split-out') === 'each' && groups.length > 1;
+      const base = baseName(file.name);
+      split.busy = true;
+      setBusy(els.build, 'Extracting…');
+      clearResult(els.result);
+      const makePdf = async (pageNumbers) => {
+        const out = await PDFLib.PDFDocument.create();
+        const pages = await out.copyPages(doc, pageNumbers.map((p) => p - 1));
+        pages.forEach((p) => out.addPage(p));
+        out.setTitle(base);
+        out.setCreator('LocalPDF');
+        out.setProducer('LocalPDF (pdf-lib)');
+        return out.save();
+      };
+      try {
+        if (!perRange) {
+          const pages = groupsToPages(groups);
+          split.progress.set(`Copying ${pluralize(pages.length, 'page')}…`, 0.3);
+          await nextFrame();
+          const blob = new Blob([await makePdf(pages)], { type: 'application/pdf' });
+          const label = rangeLabel(groups);
+          const name = `${base}_pages_${label.length <= 40 ? label : `${pages.length}-selected`}.pdf`;
+          showResult(els.result, { blob, name, detail: `${pluralize(pages.length, 'page')} · ${formatBytes(blob.size)}` });
+        } else {
+          const JSZip = requireZip();
+          const zip = new JSZip();
+          const used = new Set();
+          for (const [i, [a, b]] of groups.entries()) {
+            split.progress.set(`Creating PDF ${i + 1} of ${groups.length}`, i / groups.length);
+            await nextFrame();
+            let name = `${base}_${a === b ? `page_${a}` : `pages_${a}-${b}`}.pdf`;
+            if (used.has(name)) name = name.replace(/\.pdf$/, `_${i + 1}.pdf`);
+            used.add(name);
+            const pages = [];
+            for (let p = a; p <= b; p++) pages.push(p);
+            zip.file(name, await makePdf(pages));
+          }
+          split.progress.set('Packing .zip…', 0.97);
+          const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+          showResult(els.result, { blob, name: `${base}_split.zip`, detail: `${pluralize(groups.length, 'PDF')} · ${formatBytes(blob.size)}` });
+        }
+      } catch (err) {
+        reportError(err, "Couldn't extract the pages");
+      } finally {
+        split.busy = false;
+        split.progress.hide();
+        renderSplit();
+      }
+    }
+
+    bindDropzone(split.els.drop, split.els.input, setSplitFile);
+    split.els.file.addEventListener('click', (e) => {
+      const action = e.target.closest('button[data-action]')?.dataset.action;
+      if (!action || split.busy) return;
+      if (action === 'replace') split.els.input.click();
+      if (action === 'remove') { resetSplit(); renderSplit(); split.els.drop.focus(); }
+    });
+    split.els.range.addEventListener('input', onSplitRangeInput);
+    split.els.range.addEventListener('keydown', (e) => { if (e.key === 'Enter') buildSplit(); });
+    split.els.pages.addEventListener('click', (e) => {
+      const tile = e.target.closest('.page-tile');
+      if (!tile || split.busy) return;
+      const p = +tile.dataset.page;
+      const sel = new Set(split.selected);
+      sel.has(p) ? sel.delete(p) : sel.add(p);
+      split.els.range.value = compressPages([...sel].sort((a, b) => a - b));
+      onSplitRangeInput();
+    });
+    $$('[data-quick]').forEach((chip) => chip.addEventListener('click', () => {
+      const n = split.pageCount, all = Array.from({ length: n }, (_, i) => i + 1);
+      const pick = { all: [1, n], odd: all.filter((p) => p % 2), even: all.filter((p) => !(p % 2)), clear: [] }[chip.dataset.quick];
+      split.els.range.value = chip.dataset.quick === 'all' ? (n === 1 ? '1' : `1-${n}`) : compressPages(pick);
+      onSplitRangeInput();
+    }));
+    $$('input[name="split-out"]').forEach((r) => r.addEventListener('change', () => { clearResult(split.els.result); renderSplit(); }));
+    split.els.build.addEventListener('click', buildSplit);
+
+    /* =====================================================================
+       3. PDF TO IMAGES / TEXT
+       ===================================================================== */
+    const cv = {
+      file: null, pdf: null, pageCount: 0, firstPage: null, loading: null, busy: false, job: null, gen: 0,
+      images: [], text: '',
+      els: {
+        drop: $('#cv-drop'), input: $('#cv-input'), file: $('#cv-file'), work: $('#cv-work'),
+        dpiField: $('#cv-dpi-field'), dpiHint: $('#cv-dpi-hint'), sepField: $('#cv-sep-field'), sep: $('#cv-sep'),
+        range: $('#cv-range'), rangeMsg: $('#cv-range-msg'), build: $('#cv-build'), cancel: $('#cv-cancel'),
+        imgOut: $('#cv-img-out'), imgSummary: $('#cv-img-summary'), imgList: $('#cv-img-list'), zip: $('#cv-zip'),
+        textOut: $('#cv-text-out'), textSummary: $('#cv-text-summary'), text: $('#cv-text'), copy: $('#cv-copy'), txt: $('#cv-txt'),
+      },
+    };
+    cv.progress = progressBar($('#cv-progress'));
+
+    function clearConvertOutput() {
+      cv.images.forEach((it) => { URL.revokeObjectURL(it.url); URL.revokeObjectURL(it.thumbUrl); });
+      cv.images = [];
+      cv.text = '';
+      cv.els.imgList.innerHTML = '';
+      cv.els.text.value = '';
+      cv.els.imgOut.hidden = true;
+      cv.els.textOut.hidden = true;
+    }
+
+    function resetConvert() {
+      cv.gen++;
+      if (cv.job) cv.job.cancelled = true;
+      cv.pdf?.destroy();
+      Object.assign(cv, { file: null, pdf: null, pageCount: 0, firstPage: null });
+      cv.els.range.value = '';
+      clearConvertOutput();
+    }
+
+    async function setConvertFile(files) {
+      const file = pickSinglePdf(files, 'convert');
+      if (!file) return;
+      if (cv.busy) return notify.info('Almost done', 'Wait for the current conversion to finish, or press Cancel.');
+      const gen = ++cv.gen;
+      cv.loading = file;
+      renderConvert();
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const pdf = await openWithPdfjs(bytes, file.name);
+        if (gen !== cv.gen) return pdf.destroy();
+        const first = await pdf.getPage(1);
+        const vp = first.getViewport({ scale: 1 });
+        first.cleanup();
+        resetConvert();
+        Object.assign(cv, { file, pdf, pageCount: pdf.numPages, firstPage: { w: vp.width, h: vp.height } });
+      } catch (err) {
+        if (gen === cv.gen) reportError(err, `Couldn't open “${file.name}”`);
+      } finally {
+        if (cv.loading === file) { cv.loading = null; renderConvert(); }
+      }
+    }
+
+    /** Pages chosen in the "Pages" box (blank = all). Returns { pages } or { error }. */
+    function convertPages() {
+      const value = cv.els.range.value;
+      if (!value.trim()) return { pages: Array.from({ length: cv.pageCount }, (_, i) => i + 1) };
+      try { return { pages: groupsToPages(parsePageRanges(value, cv.pageCount)) }; }
+      catch (err) { return { error: err.message }; }
+    }
+
+    function renderConvert() {
+      const { els, file, loading, busy } = cv;
+      els.drop.hidden = Boolean(file || loading);
+      els.work.hidden = !file || Boolean(loading);
+      if (loading) els.file.innerHTML = fileCard({ name: loading.name, detail: `Opening · ${formatBytes(loading.size)}`, loading: true });
+      else if (file) els.file.innerHTML = fileCard({ name: file.name, detail: `${pluralize(cv.pageCount, 'page')} · ${formatBytes(file.size)}` });
+      else els.file.innerHTML = '';
+      if (!file) return;
+
+      const mode = radioValue('cv-mode');
+      const dpi = +radioValue('cv-dpi');
+      els.dpiField.hidden = mode !== 'png';
+      els.sepField.hidden = mode !== 'text';
+      if (cv.firstPage) {
+        const s = dpi / 72;
+        els.dpiHint.textContent = `Page 1 will be about ${Math.round(cv.firstPage.w * s).toLocaleString()} × ${Math.round(cv.firstPage.h * s).toLocaleString()} px.`;
+      }
+      const { pages, error } = convertPages();
+      els.range.setAttribute('aria-invalid', error ? 'true' : 'false');
+      els.rangeMsg.className = `mt-2 text-xs ${error ? 'font-medium text-red-700' : 'text-neutral-600'}`;
+      els.rangeMsg.textContent = error || (els.range.value.trim() ? `${pluralize(pages.length, 'page')} selected.` : `All ${pluralize(cv.pageCount, 'page')}.`);
+
+      els.cancel.hidden = !busy;
+      $$('#cv-work input').forEach((input) => (input.disabled = busy));
+      if (!busy) {
+        const n = pages?.length || 0;
+        const label = mode === 'png' ? `Convert ${pluralize(n, 'page')} to PNG` : `Extract text from ${pluralize(n, 'page')}`;
+        setButton(els.build, mode === 'png' ? 'image' : 'text', error ? (mode === 'png' ? 'Convert to PNG' : 'Extract text') : label, Boolean(error) || !n);
+      }
+    }
+
+    async function runConvert() {
+      if (cv.busy || !cv.pdf) return;
+      const { pages, error } = convertPages();
+      if (error) { notify.error('Check the page numbers', error); return cv.els.range.focus(); }
+      const mode = radioValue('cv-mode');
+      const job = (cv.job = { cancelled: false });
+      cv.busy = true;
+      renderConvert();
+      setBusy(cv.els.build, mode === 'png' ? 'Rendering…' : 'Reading text…');
+      clearConvertOutput();
+      try {
+        if (mode === 'png') await renderPngs(pages, job);
+        else await extractText(pages, job);
+      } catch (err) {
+        if (!job.cancelled) reportError(err, mode === 'png' ? "Couldn't render the pages" : "Couldn't extract the text");
+      } finally {
+        cv.busy = false;
+        cv.job = null;
+        cv.progress.hide();
+        renderConvert();
+      }
+    }
+
+    async function renderPngs(pages, job) {
+      const { els } = cv;
+      const dpi = +radioValue('cv-dpi');
+      const base = baseName(cv.file.name);
+      const digits = String(cv.pageCount).length;
+      let reduced = false;
+      els.imgOut.hidden = false;
+      for (const [i, num] of pages.entries()) {
+        if (job.cancelled) break;
+        cv.progress.set(`Rendering page ${num} (${i + 1} of ${pages.length})`, i / pages.length);
+        await nextFrame();
+        const { canvas, reduced: r } = await renderPage(cv.pdf, num, { dpi });
+        reduced ||= r;
+        const blob = await canvasToBlob(canvas, 'image/png');
+        // Small preview so dozens of full-size PNGs don't all sit decoded in memory.
+        const k = Math.min(1, 360 / canvas.width);
+        const t = document.createElement('canvas');
+        t.width = Math.max(1, Math.round(canvas.width * k));
+        t.height = Math.max(1, Math.round(canvas.height * k));
+        t.getContext('2d').drawImage(canvas, 0, 0, t.width, t.height);
+        const thumb = await canvasToBlob(t, 'image/jpeg', 0.8);
+        const item = {
+          page: num, blob, width: canvas.width, height: canvas.height,
+          url: URL.createObjectURL(blob), thumbUrl: URL.createObjectURL(thumb),
+          name: `${base}_page-${String(num).padStart(digits, '0')}.png`,
+        };
+        canvas.width = canvas.height = t.width = t.height = 0;
+        if (job.cancelled || cv.file === null) { URL.revokeObjectURL(item.url); URL.revokeObjectURL(item.thumbUrl); break; }
+        cv.images.push(item);
+        els.imgList.insertAdjacentHTML('beforeend', `
+          <li class="rounded-xl border border-neutral-200 bg-white p-2">
+            <div class="flex aspect-[3/4] items-center justify-center overflow-hidden rounded-lg bg-neutral-100 p-2">
+              <img src="${item.thumbUrl}" alt="Page ${num}" class="tile-img" />
+            </div>
+            <div class="mt-2 flex items-center gap-2 px-1">
+              <div class="min-w-0 flex-1">
+                <p class="text-sm font-semibold">Page ${num}</p>
+                <p class="text-xs tabular-nums text-neutral-600">${item.width}×${item.height} · ${formatBytes(blob.size)}</p>
+              </div>
+              <a class="icon-btn" href="${item.url}" download="${escapeHtml(item.name)}" aria-label="Download page ${num} as PNG" title="Download PNG">${icon('download', 'h-4 w-4')}</a>
+            </div>
+          </li>`);
+        updatePngSummary();
+      }
+      if (job.cancelled && cv.images.length < pages.length) {
+        notify.info('Stopped', `Rendered ${pluralize(cv.images.length, 'page')} before you cancelled.`);
+      }
+      if (reduced) {
+        notify.info('Some pages were scaled down', "Very large pages were rendered at a lower resolution to stay within your browser's memory limits.");
+      }
+      if (!cv.images.length) els.imgOut.hidden = true;
+    }
+
+    function updatePngSummary() {
+      const total = cv.images.reduce((s, it) => s + it.blob.size, 0);
+      cv.els.imgSummary.innerHTML = `<strong class="font-semibold text-neutral-950">${pluralize(cv.images.length, 'PNG')}</strong> · ${formatBytes(total)} total`;
+      cv.els.zip.hidden = cv.images.length < 2;
+    }
+
+    function textFromItems(items) {
+      let out = '';
+      for (const it of items) {
+        if (typeof it.str !== 'string') continue;
+        out += it.str;
+        if (it.hasEOL) out += '\n';
+      }
+      return out.replace(/[ \t]+\n/g, '\n').trim();
+    }
+
+    async function extractText(pages, job) {
+      const parts = [];
+      let pagesWithText = 0;
+      for (const [i, num] of pages.entries()) {
+        if (job.cancelled) break;
+        cv.progress.set(`Reading page ${num} (${i + 1} of ${pages.length})`, i / pages.length);
+        if (i % 5 === 0) await nextFrame();
+        const page = await cv.pdf.getPage(num);
+        try {
+          const text = textFromItems((await page.getTextContent()).items);
+          if (text) pagesWithText++;
+          parts.push(cv.els.sep.checked ? `----- Page ${num} -----\n${text}` : text);
+        } finally {
+          page.cleanup();
+        }
+      }
+      if (job.cancelled || cv.file === null) return;
+      cv.text = `${parts.join('\n\n').replace(/\n{3,}/g, '\n\n').trim()}\n`;
+      const words = cv.text.split(/\s+/).filter(Boolean).length;
+      cv.els.text.value = cv.text;
+      cv.els.textSummary.innerHTML = `<strong class="font-semibold text-neutral-950">${pluralize(pages.length, 'page')}</strong> · ${pluralize(words, 'word')} · ${pluralize(cv.text.length, 'character')}`;
+      cv.els.textOut.hidden = false;
+      if (!pagesWithText) {
+        notify.warn('No text found', "This PDF doesn't contain selectable text — it's probably scanned images. Reading text from images (OCR) isn't supported.");
+      }
+    }
+
+    bindDropzone(cv.els.drop, cv.els.input, setConvertFile);
+    cv.els.file.addEventListener('click', (e) => {
+      const action = e.target.closest('button[data-action]')?.dataset.action;
+      if (!action) return;
+      if (cv.busy) return notify.info('Almost done', 'Wait for the current conversion to finish, or press Cancel.');
+      if (action === 'replace') cv.els.input.click();
+      if (action === 'remove') { resetConvert(); renderConvert(); cv.els.drop.focus(); }
+    });
+    $$('input[name="cv-mode"], input[name="cv-dpi"]').forEach((r) => r.addEventListener('change', renderConvert));
+    cv.els.range.addEventListener('input', renderConvert);
+    cv.els.range.addEventListener('keydown', (e) => { if (e.key === 'Enter') runConvert(); });
+    cv.els.build.addEventListener('click', runConvert);
+    cv.els.cancel.addEventListener('click', () => { if (cv.job) { cv.job.cancelled = true; setBusy(cv.els.build, 'Stopping…'); } });
+    cv.els.zip.addEventListener('click', async () => {
+      if (cv.images.length < 2) return;
+      const btn = cv.els.zip, original = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = `${SPINNER}<span>Zipping…</span>`;
+      try {
+        const zip = new (requireZip())();
+        cv.images.forEach((it) => zip.file(it.name, it.blob));
+        const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+        downloadBlob(blob, `${baseName(cv.file.name)}_png.zip`);
+      } catch (err) {
+        reportError(err, "Couldn't create the .zip");
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = original;
+      }
+    });
+    cv.els.txt.addEventListener('click', () => {
+      downloadBlob(new Blob([cv.text], { type: 'text/plain;charset=utf-8' }), `${baseName(cv.file.name)}.txt`);
+    });
+    cv.els.copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(cv.text);
+      } catch {
+        cv.els.text.select();
+        document.execCommand('copy');
+      }
+      notify.success('Copied to clipboard', `${pluralize(cv.text.length, 'character')} copied.`);
+    });
+
+    /* =====================================================================
+       Tabs, modes, global drag & drop
+       ===================================================================== */
+    const tabs = $$('[role="tab"]');
+    let activeTab = 'images';
+
+    function selectTab(name, { focus = false, hash = true } = {}) {
+      activeTab = name;
+      for (const tab of tabs) {
+        const on = tab.dataset.tab === name;
+        tab.setAttribute('aria-selected', String(on));
+        tab.tabIndex = on ? 0 : -1;
+        $(`#${tab.getAttribute('aria-controls')}`).hidden = !on;
+        if (on && focus) tab.focus();
+      }
+      if (hash) history.replaceState(null, '', `#${name === 'merge' ? msMode() : name}`);
+      if (name !== 'images') loadPdfjs().catch(() => {}); // warm up the PDF engine
+    }
+
+    const msMode = () => radioValue('ms-mode');
+    function selectMsMode(mode) {
+      $(`input[name="ms-mode"][value="${mode}"]`).checked = true;
+      $('#merge-view').hidden = mode !== 'merge';
+      $('#split-view').hidden = mode !== 'split';
+      if (activeTab === 'merge') history.replaceState(null, '', `#${mode}`);
+    }
+
+    tabs.forEach((tab, i) => {
+      tab.addEventListener('click', () => selectTab(tab.dataset.tab));
+      tab.addEventListener('keydown', (e) => {
+        const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+        if (step) { e.preventDefault(); selectTab(tabs[(i + step + tabs.length) % tabs.length].dataset.tab, { focus: true }); }
+        if (e.key === 'Home') { e.preventDefault(); selectTab(tabs[0].dataset.tab, { focus: true }); }
+        if (e.key === 'End') { e.preventDefault(); selectTab(tabs[tabs.length - 1].dataset.tab, { focus: true }); }
+      });
+    });
+    $$('input[name="ms-mode"]').forEach((r) => r.addEventListener('change', () => selectMsMode(r.value)));
+
+    function dropTarget() {
+      if (activeTab === 'images') return { handler: addImages, text: 'Drop images to add them' };
+      if (activeTab === 'merge') {
+        return msMode() === 'merge'
+          ? { handler: addMergeFiles, text: 'Drop PDFs to merge' }
+          : { handler: setSplitFile, text: 'Drop a PDF to extract pages' };
+      }
+      return { handler: setConvertFile, text: 'Drop a PDF to convert' };
+    }
+
+    const overlay = $('#drop-overlay');
+    let overlayTimer;
+    const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files');
+    const hideOverlay = () => { overlay.hidden = true; };
+    document.addEventListener('dragover', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      $('#drop-overlay-text').textContent = dropTarget().text;
+      overlay.hidden = false;
+      clearTimeout(overlayTimer);
+      overlayTimer = setTimeout(hideOverlay, 150);
+    });
+    document.addEventListener('drop', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      clearTimeout(overlayTimer);
+      hideOverlay();
+      const files = [...(e.dataTransfer.files || [])];
+      if (files.length) dropTarget().handler(files);
+    });
+
+    // ---------- Start ----------
+    function applyHash() {
+      const hash = location.hash.slice(1);
+      if (hash === 'split' || hash === 'merge') { selectMsMode(hash); selectTab('merge', { hash: false }); }
+      else if (hash === 'convert' || hash === 'images') selectTab(hash, { hash: false });
+    }
+    window.addEventListener('hashchange', applyHash);
+    hydrateIcons();
+    applyHash();
+    renderImages();
+    renderMerge();
+    renderSplit();
+    renderConvert();
+  </script>
+</body>
+</html>
