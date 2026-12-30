@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Explanation review</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.19.6/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.19.6/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.19.6/dist/contrib/auto-render.min.js"></script>
+<style>
+  :root { color-scheme: light; --ink: #1c1c1c; --soft: #5f6368; --line: #dedede; --blue: #1f5fbf; --red: #a8281c; }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 780px; padding: 40px 20px 80px; background: #fff; color: var(--ink);
+         font: 16px/1.55 "Libre Franklin", system-ui, -apple-system, "Segoe UI", sans-serif; }
+  h1 { font-size: 26px; line-height: 1.25; margin: 0 0 6px; }
+  header p { margin: 0; color: var(--soft); }
+  h2 { font-size: 18px; margin: 44px 0 0; padding-bottom: 10px; border-bottom: 1px solid var(--ink); }
+  article { padding: 24px 0 26px; border-bottom: 1px solid var(--line); }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  h3 { font-size: 16px; margin: 0; }
+  .reason { margin: 8px 0 0; color: var(--red); overflow-wrap: anywhere; }
+  .passage { white-space: pre-line; margin: 14px 0; }
+  .question { margin: 0 0 8px; font-weight: 600; }
+  ol { list-style: upper-alpha; margin: 0; padding-left: 26px; }
+  li.correct { font-weight: 600; }
+  li.correct::after { content: " (correct)"; font-weight: 400; color: var(--soft); }
+  h4 { font-size: 14px; font-weight: 600; color: var(--soft); margin: 18px 0 4px; }
+  .explanation { overflow-wrap: anywhere; }
+  button { font: inherit; padding: 6px 14px; border: 1px solid var(--blue); border-radius: 4px; background: #fff;
+           color: var(--blue); cursor: pointer; white-space: nowrap; }
+  button[aria-pressed="true"] { background: var(--blue); color: #fff; }
+  button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  #download { margin-top: 16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Explanation review</h1>
+  <p id="summary"></p>
+  <button id="download" type="button">Download results with approvals</button>
+</header>
+<main id="list"></main>
+
+<script>
+const rows = /*DATA*/[];
+
+// Approvals are kept in this browser. Each one is tied to the exact text that
+// was approved, so it lapses if the explanation changes on a later run.
+const KEY = "explanation-approvals";
+let approvals = {};
+try { approvals = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
+const signature = r => [r.status, r.reason, r.formatted_explanation || r.explanation].join("|");
+const isApproved = r => approvals[r.id] === signature(r);
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function updateSummary() {
+  const flagged = rows.filter(r => r.status === "flagged").length;
+  document.getElementById("summary").textContent =
+    `${rows.length} questions, ${flagged} flagged, ${rows.filter(isApproved).length} approved`;
+}
+
+function card(r) {
+  const flagged = r.status === "flagged";
+  const article = el("article");
+  const top = el("div", "top");
+  const button = el("button");
+  button.type = "button";
+  const paint = () => {
+    button.setAttribute("aria-pressed", isApproved(r));
+    button.textContent = isApproved(r) ? "Approved" : flagged ? "Approve anyway" : "Approve";
+    button.setAttribute("aria-label", `${button.textContent} ${r.id}`);
+  };
+  button.onclick = () => {
+    if (isApproved(r)) delete approvals[r.id]; else approvals[r.id] = signature(r);
+    try { localStorage.setItem(KEY, JSON.stringify(approvals)); } catch {}
+    paint();
+    updateSummary();
+  };
+  paint();
+  top.append(el("h3", "", r.id), button);
+  article.append(top);
+  if (flagged) article.append(el("p", "reason", r.reason));
+
+  article.append(el("p", "passage", r.passage), el("p", "question", r.question));
+  const choices = el("ol");
+  for (const c of "ABCD") choices.append(el("li", c === r.correct_answer ? "correct" : "", r["choice_" + c.toLowerCase()]));
+  article.append(choices);
+
+  article.append(el("h4", "", flagged ? "Explanation (original text, not formatted)" : "Explanation"));
+  const explanation = el("div", flagged ? "explanation" : "explanation math", flagged ? r.explanation : r.formatted_explanation);
+  article.append(explanation);
+  return article;
+}
+
+const list = document.getElementById("list");
+for (const [status, title] of [["flagged", "Flagged"], ["passed", "Passed"]]) {
+  const group = rows.filter(r => r.status === status);
+  if (group.length) list.append(el("h2", "", `${title} (${group.length})`), ...group.map(card));
+}
+updateSummary();
+
+addEventListener("DOMContentLoaded", () => {
+  if (!window.renderMathInElement) return;  // offline: the raw text stays readable
+  for (const node of document.querySelectorAll(".math")) {
+    renderMathInElement(node, { delimiters: [{ left: "$", right: "$", display: false }] });
+  }
+});
+
+document.getElementById("download").onclick = () => {
+  const columns = ["id", "status", "found_by", "reason", "formatted_explanation", "approved"];
+  const quote = v => `"${String(v).replaceAll('"', '""')}"`;
+  const lines = rows.map(r => columns.map(c => quote(c === "approved" ? (isApproved(r) ? "yes" : "no") : r[c])).join(","));
+  const link = el("a");
+  link.href = URL.createObjectURL(new Blob([[columns.join(","), ...lines].join("\r\n") + "\r\n"], { type: "text/csv" }));
+  link.download = "results-approved.csv";
+  link.click();
+  URL.revokeObjectURL(link.href);
+};
+</script>
+</body>
+</html>
