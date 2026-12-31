@@ -1,8 +1,10 @@
 """Check SAT explanations, format the ones that pass, and build the review page.
 
-    python3 check.py
+    python3 check.py              the first 20 questions, in this folder
+    python3 check.py hard-test    the 100 harder questions
 
-Reads test.csv and explanations.csv. Writes results.csv and index.html.
+Reads test.csv and explanations.csv in that folder. Writes results.csv and index.html there.
+It never opens an answer list: those are read only by score.py.
 Uses the signed-in `claude` command line tool, so no API key is needed.
 """
 import csv
@@ -12,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -86,10 +89,7 @@ SCHEMA = json.dumps({
 
 
 def ask_claude(test, expl):
-    """Return a one-line reason if Claude finds an error, else ''.
-    If the check can't run, that is also a reason: nothing passes unchecked."""
-    if expl is None:
-        return ""
+    """Return {"reason", "ran", "seconds", "cost"}. The reason is '' if Claude finds no error."""
     choices = "\n".join(f"{c}. {test[f'choice_{c.lower()}']}" for c in LETTERS)
     prompt = (f"<passage>\n{test['passage']}\n</passage>\n\n<question>\n{test['question']}\n</question>\n\n"
               f"<choices>\n{choices}\n</choices>\n\n<correct_answer>{test['correct_answer']}</correct_answer>\n\n"
@@ -97,73 +97,107 @@ def ask_claude(test, expl):
     command = ["claude", "-p", "--model", MODEL, "--system-prompt", SYSTEM, "--json-schema", SCHEMA,
                "--output-format", "json", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
                "--no-session-persistence"]
-    try:
-        # Run in an empty folder so Claude sees only this prompt, not the project.
-        with tempfile.TemporaryDirectory() as empty:
-            run = subprocess.run(command, input=prompt, capture_output=True, text=True, timeout=180, cwd=empty)
-        answer = json.loads(run.stdout)["structured_output"]
-        if answer["verdict"] == "pass":
-            return ""
-        return " ".join(answer["reason"].split()) or "Claude failed this explanation without giving a reason."
-    except (subprocess.TimeoutExpired, json.JSONDecodeError, KeyError, TypeError) as error:
-        return f"Claude check did not run ({type(error).__name__}). Run check.py again."
+    start, cost, problem = time.time(), 0.0, ""
+    for _ in range(2):  # try once more if a call fails
+        try:
+            # Run in an empty folder so Claude sees only this prompt, not the project.
+            with tempfile.TemporaryDirectory() as empty:
+                run = subprocess.run(command, input=prompt, capture_output=True, text=True, timeout=180, cwd=empty)
+            reply = json.loads(run.stdout)
+            cost += reply.get("total_cost_usd") or 0
+            answer = reply["structured_output"]
+            reason = "" if answer["verdict"] == "pass" else (
+                " ".join(answer["reason"].split()) or "Claude failed this explanation without giving a reason.")
+            return {"reason": reason, "ran": True, "seconds": time.time() - start, "cost": cost}
+        except (subprocess.TimeoutExpired, json.JSONDecodeError, KeyError, TypeError) as error:
+            problem = type(error).__name__
+    # Nothing passes unchecked, so a check that can't run is also a reason to flag.
+    return {"reason": f"Claude check did not run ({problem}). Run check.py again.", "ran": False,
+            "seconds": time.time() - start, "cost": cost}
 
 
 # ---------- Step 4: format with code ----------
 
+# How an explanation may open its reason for each wrong choice.
+OPENING = r"Choice ([A-D]) is (?:incorrect|wrong|not correct) (?:because|since|as) "
+
+
 def split_explanation(text, correct):
-    """Split into the main explanation and one part per wrong choice.
+    """Split into the main explanation and {letter: reason} for the wrong choices.
     Return None if the wrong choices aren't each covered exactly once, in order."""
-    main, *parts = re.split(r"\s+(?=Choice [A-D] is incorrect\b)", text.strip())
-    covered = [p[len("Choice ")] for p in parts]
-    if not main or covered != [c for c in LETTERS if c != correct]:
+    main, *parts = re.split(rf"\s+(?={OPENING})".replace("([A-D])", "[A-D]"), text.strip())
+    reasons = [re.match(OPENING + r"(.+)", p, re.DOTALL).groups() for p in parts]
+    if not main or [letter for letter, _ in reasons] != [c for c in LETTERS if c != correct]:
         return None
-    return main, parts
+    return main, dict(reasons)
 
 
-def format_explanation(main, parts):
-    # A bare dollar sign (as in "$12") would open math mode, so write it as math.
-    main, *parts = [p.replace("$", r"$\$$") for p in (main, *parts)]
-    return main + AFTER_MAIN + "".join(p + AFTER_CHOICE for p in parts)
+def choice_labels(test):
+    """The choice text to show before each reason, without its closing punctuation.
+    If punctuation is all that tells the choices apart, keep it and add quotation marks."""
+    full = {c: normalize(test[f"choice_{c.lower()}"]) for c in LETTERS}
+    short = {c: text.rstrip(".,;:") for c, text in full.items()}
+    if len(set(short.values())) == len(LETTERS):
+        return short
+    return {c: f'"{text}"' for c, text in full.items()}
+
+
+def escape_dollars(text):
+    """A bare dollar sign would open math mode. Write a whole amount as math, so
+    "$1,250" keeps one font and never breaks across lines."""
+    def amount(match):
+        return r"$\$" + match[1].replace(",", "{,}") + "$" if match[1] else r"$\$$"
+    return re.sub(r"\$(\d+(?:,\d{3})*(?:\.\d+)?)?", amount, text)
+
+
+def format_explanation(test, main, reasons):
+    labels = choice_labels(test)
+    lines = [f"{c}) {labels[c]}: {reason}" for c, reason in reasons.items()]
+    return escape_dollars(main) + AFTER_MAIN + "".join(escape_dollars(line) + AFTER_CHOICE for line in lines)
 
 
 # ---------- Run everything ----------
 
 def check(test, expl):
     code_reason = compare_files(test, expl)
-    claude_reason = ask_claude(test, expl)
+    claude = ask_claude(test, expl) if expl else {"reason": "", "ran": True, "seconds": 0, "cost": 0}
     formatted = ""
-    if not code_reason and not claude_reason:
+    if not code_reason and not claude["reason"]:
         pieces = split_explanation(expl["explanation"], test["correct_answer"])
         if pieces:
-            formatted = format_explanation(*pieces)
+            formatted = format_explanation(test, *pieces)
         else:
             code_reason = "The explanation does not cover each wrong choice once, in order."
-    found_by = " + ".join(name for name, reason in (("code", code_reason), ("Claude", claude_reason)) if reason)
+    claude_label = "Claude" if claude["ran"] else "not checked"
+    found_by = " + ".join(n for n, reason in (("code", code_reason), (claude_label, claude["reason"])) if reason)
     return {
         "id": test["id"],
         "status": "flagged" if found_by else "passed",
         "found_by": found_by,
-        "reason": " Also: ".join(r for r in (code_reason, claude_reason) if r),
+        "reason": " Also: ".join(r for r in (code_reason, claude["reason"]) if r),
         "formatted_explanation": formatted,
+        "seconds": f"{claude['seconds']:.1f}",
+        "cost_usd": f"{claude['cost']:.4f}",
     }
 
 
-def read(name):
-    with open(HERE / name, newline="", encoding="utf-8") as f:
+def read(path):
+    with open(path, newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
 
 
 def main():
     if not shutil.which("claude"):
         sys.exit("The `claude` command line tool is not installed, so explanations can't be checked.")
-    tests = read("test.csv")
-    explanations = {row["id"]: row for row in read("explanations.csv")}
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE
+    tests = read(folder / "test.csv")
+    explanations = {row["id"]: row for row in read(folder / "explanations.csv")}
     print(f"Checking {len(tests)} questions with {MODEL}...")
-    with ThreadPoolExecutor(max_workers=5) as pool:
+    start = time.time()
+    with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(lambda t: check(t, explanations.get(t["id"])), tests))
 
-    with open(HERE / "results.csv", "w", newline="", encoding="utf-8") as f:
+    with open(folder / "results.csv", "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=list(results[0]))
         writer.writeheader()
         writer.writerows(results)
@@ -172,13 +206,14 @@ def main():
                  for t, r in zip(tests, results)]
     data = json.dumps(page_rows, ensure_ascii=False).replace("<", "\\u003c")
     template = (HERE / "page.html").read_text(encoding="utf-8")
-    (HERE / "index.html").write_text(template.replace("/*DATA*/[]", data), encoding="utf-8")
+    (folder / "index.html").write_text(template.replace("/*DATA*/[]", data), encoding="utf-8")
 
     flagged = [r for r in results if r["status"] == "flagged"]
     for r in flagged:
         print(f"  {r['id']}  [{r['found_by']}]  {r['reason']}")
     print(f"{len(results) - len(flagged)} passed and formatted, {len(flagged)} flagged.")
-    print("Wrote results.csv and index.html.")
+    cost = sum(float(r["cost_usd"]) for r in results)
+    print(f"{time.time() - start:.0f} seconds in all, ${cost:.2f} at API list prices.")
 
 
 if __name__ == "__main__":
